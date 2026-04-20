@@ -870,6 +870,7 @@ const ProviderCapabilities = Schema.Struct({
   input: ProviderModalities,
   output: ProviderModalities,
   interleaved: ProviderInterleaved,
+  systemMessage: Schema.Union([Schema.Literal("single"), Schema.Literal("multiple")]).optional(),
 })
 
 const ProviderCacheCost = Schema.Struct({
@@ -1083,6 +1084,7 @@ function fromModelsDevModel(provider: ModelsDev.Provider, model: ModelsDev.Model
         pdf: model.modalities?.output?.includes("pdf") ?? false,
       },
       interleaved: model.interleaved ?? false,
+      systemMessage: undefined,
     },
     release_date: model.release_date ?? "",
     variants: {},
@@ -1307,7 +1309,7 @@ export const layer = Layer.effect(
                   pdf: model.modalities?.input?.includes("pdf") ?? existingModel?.capabilities.input.pdf ?? false,
                 },
                 output: {
-                  text: model.modalities?.output?.includes("text") ?? existingModel?.capabilities.output.text ?? true,
+                  text: model.modalities?.output?.includes("text") ?? true,
                   audio:
                     model.modalities?.output?.includes("audio") ?? existingModel?.capabilities.output.audio ?? false,
                   image:
@@ -1322,6 +1324,7 @@ export const layer = Layer.effect(
                   (!existingModel && apiNpm === "@ai-sdk/openai-compatible" && apiID.includes("deepseek")
                     ? { field: "reasoning_content" }
                     : false),
+                systemMessage: undefined,
               },
               cost: {
                 input: model?.cost?.input ?? existingModel?.cost?.input ?? 0,
