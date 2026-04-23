@@ -31,13 +31,14 @@ export function fromParsedKey(key: ParsedKey, leader = false): Info {
   }
 }
 
+/** Human-readable shortcut label for the TUI (dialogs, hints). Not used for matching parsed keys. */
 export function toString(info: Info | undefined): string {
   if (!info) return ""
   const parts: string[] = []
 
   if (info.ctrl) parts.push("ctrl")
   if (info.meta) parts.push("alt")
-  if (info.super) parts.push("super")
+  if (info.super) parts.push(process.platform === "darwin" ? "cmd" : "super")
   if (info.shift) parts.push("shift")
   if (info.name) {
     if (info.name === "delete") parts.push("del")
@@ -79,6 +80,8 @@ export function parse(key: string): Info[] {
           info.meta = true
           break
         case "super":
+        case "cmd":
+        case "command":
           info.super = true
           break
         case "shift":
