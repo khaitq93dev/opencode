@@ -27,6 +27,7 @@ import { BashTool } from "../../tool/bash"
 import { TodoWriteTool } from "../../tool/todo"
 import { Locale } from "../../util"
 import { AppRuntime } from "@/effect/app-runtime"
+import { Plugin } from "../../plugin"
 
 type ToolProps<T> = {
   input: Tool.InferParameters<T>
@@ -534,6 +535,20 @@ export const RunCommand = cmd({
             event.properties.sessionID === sessionID &&
             event.properties.status.type === "idle"
           ) {
+            // Wait for plugins to finish processing the session.idle event
+            if (!args.attach) {
+              await AppRuntime.runPromise(Plugin.Service.use((svc) => svc.waitForPendingEvents())).catch((e) => {
+                console.error("Failed to wait for pending plugin events:", e)
+              })
+              // If a plugin reprompted the session during handling, new plugin event handlers
+              // were queued (and the SSE stream has buffered new events including another
+              // session.idle). Continue the loop to consume those buffered events.
+              // Only break when there are truly no more pending plugin events.
+              const hasPending = await AppRuntime.runPromise(Plugin.Service.use((svc) => svc.hasPendingEvents())).catch(
+                () => false,
+              )
+              if (hasPending) continue
+            }
             break
           }
 
@@ -631,7 +646,7 @@ export const RunCommand = cmd({
       }
       await share(sdk, sessionID)
 
-      loop().catch((e) => {
+      const loopPromise = loop().catch((e) => {
         console.error(e)
         process.exit(1)
       })
@@ -655,6 +670,8 @@ export const RunCommand = cmd({
           parts: [...files, { type: "text", text: message }],
         })
       }
+
+      await loopPromise
     }
 
     if (args.attach) {
@@ -674,7 +691,17 @@ export const RunCommand = cmd({
         const request = new Request(input, init)
         return Server.Default().app.fetch(request)
       }) as typeof globalThis.fetch
-      const sdk = createOpencodeClient({ baseUrl: "http://opencode.internal", fetch: fetchFn })
+      const inProcessPassword = Flag.OPENCODE_SERVER_PASSWORD
+      const inProcessHeaders = inProcessPassword
+        ? {
+            Authorization: `Basic ${Buffer.from(`${Flag.OPENCODE_SERVER_USERNAME ?? "opencode"}:${inProcessPassword}`).toString("base64")}`,
+          }
+        : undefined
+      const sdk = createOpencodeClient({
+        baseUrl: "http://opencode.internal",
+        fetch: fetchFn,
+        headers: inProcessHeaders,
+      })
       await execute(sdk)
     })
   },
