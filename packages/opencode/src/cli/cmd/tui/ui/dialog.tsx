@@ -9,19 +9,25 @@ import * as Selection from "@tui/util/selection"
 
 export function Dialog(
   props: ParentProps<{
-    size?: "medium" | "large" | "xlarge"
+    size?: "medium" | "large" | "xlarge" | "full"
     onClose: () => void
   }>,
 ) {
   const dimensions = useTerminalDimensions()
   const { theme } = useTheme()
   const renderer = useRenderer()
+  const toast = useToast()
 
   let dismiss = false
   const width = () => {
+    if (props.size === "full") return Math.max(60, dimensions().width - 8)
     if (props.size === "xlarge") return 116
     if (props.size === "large") return 88
     return 60
+  }
+  const topPadding = () => {
+    if (props.size === "full") return Math.max(1, Math.floor(dimensions().height / 12))
+    return Math.floor(dimensions().height / 4)
   }
 
   return (
@@ -41,7 +47,7 @@ export function Dialog(
       alignItems="center"
       position="absolute"
       zIndex={3000}
-      paddingTop={dimensions().height / 4}
+      paddingTop={topPadding()}
       left={0}
       top={0}
       backgroundColor={RGBA.fromInts(0, 0, 0, 150)}
@@ -49,6 +55,11 @@ export function Dialog(
       <box
         onMouseUp={(e) => {
           dismiss = false
+          // Copy-on-select: the DialogProvider wraps us in a copy handler, but
+          // our stopPropagation below prevents the event from reaching it.
+          // Trigger the copy directly so drag-selecting text inside the
+          // dialog auto-copies just like in the main session view.
+          if (!Flag.OPENCODE_EXPERIMENTAL_DISABLE_COPY_ON_SELECT) Selection.copy(renderer, toast)
           e.stopPropagation()
         }}
         width={width()}
@@ -68,7 +79,7 @@ function init() {
       element: JSX.Element
       onClose?: () => void
     }[],
-    size: "medium" as "medium" | "large" | "xlarge",
+    size: "medium" as "medium" | "large" | "xlarge" | "full",
   })
 
   const renderer = useRenderer()
@@ -141,7 +152,7 @@ function init() {
     get size() {
       return store.size
     },
-    setSize(size: "medium" | "large" | "xlarge") {
+    setSize(size: "medium" | "large" | "xlarge" | "full") {
       setStore("size", size)
     },
   }
