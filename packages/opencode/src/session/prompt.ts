@@ -1064,7 +1064,10 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                     metadata: () => Effect.void,
                     ask: () => Effect.void,
                   })
-                  .pipe(Effect.onInterrupt(() => Effect.sync(() => controller.abort())))
+                  .pipe(
+                    Effect.onInterrupt(() => Effect.sync(() => controller.abort())),
+                    Effect.ensuring(Effect.sync(() => controller.abort())),
+                  )
               }
 
               if (part.mime === "text/plain") {
@@ -1711,6 +1714,11 @@ const ModelRef = Schema.Struct({
   modelID: ModelID,
 })
 
+const FallbackModelRef = Schema.Struct({
+  providerID: ProviderID,
+  modelID: ModelID,
+})
+
 export const PromptInput = Schema.Struct({
   sessionID: SessionID,
   messageID: Schema.optional(MessageID),
@@ -1724,6 +1732,7 @@ export const PromptInput = Schema.Struct({
   format: Schema.optional(MessageV2.Format),
   system: Schema.optional(Schema.String),
   variant: Schema.optional(Schema.String),
+  fallbackModels: Schema.optional(Schema.Array(FallbackModelRef)),
   parts: Schema.Array(
     Schema.Union([
       MessageV2.TextPartInput,
