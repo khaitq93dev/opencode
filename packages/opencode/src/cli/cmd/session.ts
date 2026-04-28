@@ -12,6 +12,9 @@ import { EOL } from "os"
 import path from "path"
 import { which } from "../../util/which"
 import { AppRuntime } from "@/effect/app-runtime"
+import { Instance } from "@/project/instance"
+import { ProjectID } from "@/project/schema"
+import { Effect } from "effect"
 
 function pagerCmd(): string[] {
   const lessOptions = ["-R", "-S"]
@@ -43,7 +46,13 @@ function pagerCmd(): string[] {
 export const SessionCommand = cmd({
   command: "session",
   describe: "manage sessions",
-  builder: (yargs: Argv) => yargs.command(SessionListCommand).command(SessionDeleteCommand).demandCommand(),
+  builder: (yargs: Argv) =>
+    yargs
+      .command(SessionListCommand)
+      .command(SessionOrphansCommand)
+      .command(SessionMigrateCommand)
+      .command(SessionDeleteCommand)
+      .demandCommand(),
   async handler() {},
 })
 
@@ -88,10 +97,17 @@ export const SessionListCommand = cmd({
         choices: ["table", "json"],
         default: "table",
       })
+      .option("all", {
+        describe: "list sessions across all projects",
+        type: "boolean",
+        default: false,
+      })
   },
   handler: async (args) => {
     await bootstrap(process.cwd(), async () => {
-      const sessions = [...Session.list({ roots: true, limit: args.maxCount })]
+      const sessions = args.all
+        ? [...Session.listGlobal({ roots: true, limit: args.maxCount })]
+        : [...Session.list({ roots: true, limit: args.maxCount })]
 
       if (sessions.length === 0) {
         return
@@ -101,7 +117,7 @@ export const SessionListCommand = cmd({
       if (args.format === "json") {
         output = formatSessionJSON(sessions)
       } else {
-        output = formatSessionTable(sessions)
+        output = formatSessionTable(sessions, args.all)
       }
 
       const shouldPaginate = process.stdout.isTTY && !args.maxCount && args.format === "table"
@@ -128,32 +144,148 @@ export const SessionListCommand = cmd({
   },
 })
 
-function formatSessionTable(sessions: Session.Info[]): string {
+export const SessionOrphansCommand = cmd({
+  command: "orphans",
+  describe: "list orphaned sessions",
+  builder: (yargs: Argv) => {
+    return yargs
+      .option("max-count", {
+        alias: "n",
+        describe: "limit to N most recent orphaned sessions",
+        type: "number",
+      })
+      .option("format", {
+        describe: "output format",
+        type: "string",
+        choices: ["table", "json"],
+        default: "table",
+      })
+      .option("archived", {
+        describe: "include archived sessions",
+        type: "boolean",
+        default: false,
+      })
+  },
+  handler: async (args) => {
+    await bootstrap(process.cwd(), async () => {
+      const sessions = [
+        ...Session.listOrphans({
+          limit: args.maxCount,
+          archived: args.archived,
+        }),
+      ]
+
+      if (sessions.length === 0) return
+
+      const output = args.format === "json" ? formatSessionJSON(sessions) : formatSessionTable(sessions, true)
+      console.log(output)
+    })
+  },
+})
+
+export const SessionMigrateCommand = cmd({
+  command: "migrate <sessionID> [directory]",
+  aliases: ["rebind"],
+  describe: "migrate a session to another project or directory",
+  builder: (yargs: Argv) => {
+    return yargs
+      .positional("sessionID", {
+        describe: "session ID to migrate",
+        type: "string",
+        demandOption: true,
+      })
+      .positional("directory", {
+        describe: "target directory; defaults to the current working directory",
+        type: "string",
+      })
+      .option("project", {
+        describe: "target project ID; defaults to the project discovered from the target directory",
+        type: "string",
+      })
+      .option("format", {
+        describe: "output format",
+        type: "string",
+        choices: ["table", "json"],
+        default: "table",
+      })
+  },
+  handler: async (args) => {
+    await bootstrap(process.cwd(), async () => {
+      const sessionID = SessionID.make(args.sessionID)
+      const directory = path.resolve(args.directory ?? process.cwd())
+      const input = args.project
+        ? {
+            sessionID,
+            projectID: ProjectID.make(args.project),
+            directory,
+          }
+        : await Instance.provide({
+            directory,
+            fn: async () => ({
+              sessionID,
+              projectID: Instance.project.id,
+              directory,
+            }),
+          })
+      const session = await AppRuntime.runPromise(
+        Session.Service.use((svc) => svc.migrate(input)).pipe(Effect.provide(Session.defaultLayer)),
+      )
+
+      if (args.format === "json") {
+        console.log(formatSessionJSON([session]))
+        return
+      }
+
+      UI.println(
+        UI.Style.TEXT_SUCCESS_BOLD +
+          `Session ${session.id} migrated to ${session.projectID} (${session.directory})` +
+          UI.Style.TEXT_NORMAL,
+      )
+    })
+  },
+})
+
+type Row = Session.Info | Session.GlobalInfo
+
+function projectName(session: Row) {
+  if (!("project" in session)) return ""
+  return session.project?.name ?? session.project?.worktree ?? "global"
+}
+
+function formatSessionTable(sessions: Row[], all = false): string {
   const lines: string[] = []
 
   const maxIdWidth = Math.max(20, ...sessions.map((s) => s.id.length))
   const maxTitleWidth = Math.max(25, ...sessions.map((s) => s.title.length))
+  const maxProjectWidth = all ? Math.max(10, ...sessions.map((s) => projectName(s).length)) : 0
 
-  const header = `Session ID${" ".repeat(maxIdWidth - 10)}  Title${" ".repeat(maxTitleWidth - 5)}  Updated`
+  const header =
+    `Session ID${" ".repeat(maxIdWidth - 10)}  Title${" ".repeat(maxTitleWidth - 5)}` +
+    (all ? `  Project${" ".repeat(maxProjectWidth - 7)}` : "") +
+    "  Updated"
   lines.push(header)
   lines.push("─".repeat(header.length))
   for (const session of sessions) {
     const truncatedTitle = Locale.truncate(session.title, maxTitleWidth)
     const timeStr = Locale.todayTimeOrDateTime(session.time.updated)
-    const line = `${session.id.padEnd(maxIdWidth)}  ${truncatedTitle.padEnd(maxTitleWidth)}  ${timeStr}`
+    const line =
+      `${session.id.padEnd(maxIdWidth)}  ${truncatedTitle.padEnd(maxTitleWidth)}` +
+      (all ? `  ${Locale.truncate(projectName(session), maxProjectWidth).padEnd(maxProjectWidth)}` : "") +
+      `  ${timeStr}`
     lines.push(line)
   }
 
   return lines.join(EOL)
 }
 
-function formatSessionJSON(sessions: Session.Info[]): string {
+function formatSessionJSON(sessions: Row[]): string {
   const jsonData = sessions.map((session) => ({
     id: session.id,
     title: session.title,
     updated: session.time.updated,
     created: session.time.created,
     projectId: session.projectID,
+    project: "project" in session ? session.project : undefined,
     directory: session.directory,
   }))
   return JSON.stringify(jsonData, null, 2)

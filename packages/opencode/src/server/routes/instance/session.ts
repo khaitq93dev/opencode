@@ -21,6 +21,7 @@ import * as Log from "@opencode-ai/core/util/log"
 import { Permission } from "@/permission"
 import { PermissionID } from "@/permission/schema"
 import { ModelID, ProviderID } from "@/provider/schema"
+import { ProjectID } from "@/project/schema"
 import { errors } from "../../error"
 import { lazy } from "@/util/lazy"
 import { zodObject } from "@/util/effect-zod"
@@ -110,6 +111,102 @@ export const SessionRoutes = lazy(() =>
           const svc = yield* SessionStatus.Service
           return Object.fromEntries(yield* svc.list())
         }),
+    )
+    .get(
+      "/history",
+      describeRoute({
+        summary: "List session history",
+        description:
+          "Get a list of all OpenCode sessions across projects, sorted by most recently updated. Archived sessions are excluded by default.",
+        operationId: "session.history",
+        responses: {
+          200: {
+            description: "List of sessions across projects",
+            content: {
+              "application/json": {
+                schema: resolver(Session.GlobalInfo.zod.array()),
+              },
+            },
+          },
+        },
+      }),
+      validator(
+        "query",
+        z.object({
+          directory: z.string().optional().meta({ description: "Filter sessions by project directory" }),
+          roots: QueryBoolean.optional().meta({ description: "Only return root sessions (no parentID)" }),
+          start: z.coerce
+            .number()
+            .optional()
+            .meta({ description: "Filter sessions updated on or after this timestamp (milliseconds since epoch)" }),
+          cursor: z.coerce
+            .number()
+            .optional()
+            .meta({ description: "Return sessions updated before this timestamp (milliseconds since epoch)" }),
+          search: z.string().optional().meta({ description: "Filter sessions by title (case-insensitive)" }),
+          limit: z.coerce.number().optional().meta({ description: "Maximum number of sessions to return" }),
+          archived: QueryBoolean.optional().meta({ description: "Include archived sessions (default false)" }),
+        }),
+      ),
+      async (c) => {
+        const query = c.req.valid("query")
+        const limit = query.limit ?? 100
+        const sessions: Session.GlobalInfo[] = []
+        for await (const session of Session.listGlobal({
+          directory: query.directory,
+          roots: queryBoolean(query.roots),
+          start: query.start,
+          cursor: query.cursor,
+          search: query.search,
+          limit: limit + 1,
+          archived: queryBoolean(query.archived),
+        })) {
+          sessions.push(session)
+        }
+        const more = sessions.length > limit
+        const list = more ? sessions.slice(0, limit) : sessions
+        if (more && list.length > 0) {
+          c.header("x-next-cursor", String(list[list.length - 1].time.updated))
+        }
+        return c.json(list)
+      },
+    )
+    .get(
+      "/orphans",
+      describeRoute({
+        summary: "List orphaned sessions",
+        description:
+          "Get sessions whose directory no longer exists or global sessions that are inside a known project worktree.",
+        operationId: "session.orphans",
+        responses: {
+          200: {
+            description: "List of orphaned sessions",
+            content: {
+              "application/json": {
+                schema: resolver(Session.GlobalInfo.zod.array()),
+              },
+            },
+          },
+        },
+      }),
+      validator(
+        "query",
+        z.object({
+          limit: z.coerce.number().optional().meta({ description: "Maximum number of sessions to return" }),
+          archived: QueryBoolean.optional().meta({ description: "Include archived sessions (default false)" }),
+        }),
+      ),
+      async (c) => {
+        const query = c.req.valid("query")
+        const sessions: Session.GlobalInfo[] = []
+        for await (const session of Session.listOrphans({
+          limit: query.limit,
+          archived: queryBoolean(query.archived),
+        })) {
+          sessions.push(session)
+        }
+        return c.json(sessions)
+      },
     )
     .get(
       "/:sessionID",
@@ -405,6 +502,45 @@ export const SessionRoutes = lazy(() =>
           const body = c.req.valid("json") as { messageID?: MessageID }
           const svc = yield* Session.Service
           return yield* svc.fork({ ...body, sessionID })
+        }),
+    )
+    .post(
+      "/:sessionID/migrate",
+      describeRoute({
+        summary: "Migrate session",
+        description: "Migrate a session and its child sessions to another project and directory.",
+        operationId: "session.migrate",
+        responses: {
+          200: {
+            description: "Migrated session",
+            content: {
+              "application/json": {
+                schema: resolver(Session.Info.zod),
+              },
+            },
+          },
+          ...errors(400, 404),
+        },
+      }),
+      validator(
+        "param",
+        z.object({
+          sessionID: SessionID.zod,
+        }),
+      ),
+      validator(
+        "json",
+        z.object({
+          projectID: ProjectID.zod,
+          directory: z.string(),
+        }),
+      ),
+      async (c) =>
+        jsonRequest("SessionRoutes.migrate", c, function* () {
+          const sessionID = c.req.valid("param").sessionID
+          const body = c.req.valid("json")
+          const svc = yield* Session.Service
+          return yield* svc.migrate({ ...body, sessionID })
         }),
     )
     .post(
