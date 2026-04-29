@@ -65,13 +65,39 @@ export function TerminalPanel() {
     setStore("autoCreated", true)
   })
 
+  // Auto-open terminal panel when agent creates a new PTY session
   createEffect(
     on(
       () => terminal.all().length,
       (count, prevCount) => {
-        if (prevCount === undefined || prevCount <= 0 || count !== 0) return
-        if (!opened()) return
-        close()
+        if (prevCount === undefined || count <= prevCount) return
+        const all = terminal.all()
+        const last = all[all.length - 1]
+        if (last?.source !== "agent") return
+        if (!opened()) view().terminal.open()
+        terminal.open(last.id)
+      },
+    ),
+  )
+
+  // Close terminal panel when last terminal disappears
+  createEffect(
+    on(
+      () => terminal.all().length,
+      (count, prevCount) => {
+        if (prevCount === undefined || count !== 0 || prevCount === 0) return
+        if (opened()) view().terminal.close()
+      },
+    ),
+  )
+
+  createEffect(
+    on(
+      () => [opened(), terminal.active()] as const,
+      ([next, id]) => {
+        if (!next || !id) return
+        const stop = focus(id)
+        onCleanup(stop)
       },
     ),
   )
@@ -98,17 +124,6 @@ export function TerminalPanel() {
       for (const timer of timers) clearTimeout(timer)
     }
   }
-
-  createEffect(
-    on(
-      () => [opened(), terminal.active()] as const,
-      ([next, id]) => {
-        if (!next || !id) return
-        const stop = focus(id)
-        onCleanup(stop)
-      },
-    ),
-  )
 
   createEffect(() => {
     if (opened()) return
