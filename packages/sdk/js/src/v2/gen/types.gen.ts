@@ -5,6 +5,12 @@ export type ClientOptions = {
 }
 
 export type Event =
+  | EventTuiPromptAppend
+  | EventTuiCommandExecute
+  | EventTuiToastShow1
+  | EventTuiSessionSelect
+  | EventServerConnected
+  | EventGlobalDisposed
   | EventServerInstanceDisposed
   | EventFileEdited
   | EventFileWatcherUpdated
@@ -21,10 +27,6 @@ export type Event =
   | EventTodoUpdated
   | EventSessionStatus
   | EventSessionIdle
-  | EventTuiPromptAppend
-  | EventTuiCommandExecute
-  | EventTuiToastShow1
-  | EventTuiSessionSelect
   | EventMcpToolsChanged
   | EventMcpBrowserOpenFailed
   | EventCommandExecuted
@@ -75,14 +77,13 @@ export type Event =
   | EventSessionNextCompactionStarted
   | EventSessionNextCompactionDelta
   | EventSessionNextCompactionEnded
-  | EventServerConnected
-  | EventGlobalDisposed
   | EventCatalogModelUpdated
 
 export type OAuth = {
   type: "oauth"
   refresh: string
   access: string
+  usage?: string
   expires: number
   accountId?: string
   enterpriseUrl?: string
@@ -103,6 +104,61 @@ export type WellKnownAuth = {
 }
 
 export type Auth = OAuth | ApiAuth | WellKnownAuth
+
+export type EventTuiPromptAppend = {
+  id: string
+  type: "tui.prompt.append"
+  properties: {
+    text: string
+  }
+}
+
+export type EventTuiCommandExecute = {
+  id: string
+  type: "tui.command.execute"
+  properties: {
+    command:
+      | "session.list"
+      | "session.new"
+      | "session.share"
+      | "session.interrupt"
+      | "session.compact"
+      | "session.page.up"
+      | "session.page.down"
+      | "session.line.up"
+      | "session.line.down"
+      | "session.half.page.up"
+      | "session.half.page.down"
+      | "session.first"
+      | "session.last"
+      | "prompt.clear"
+      | "prompt.submit"
+      | "agent.cycle"
+      | string
+  }
+}
+
+export type EventTuiToastShow = {
+  id: string
+  type: "tui.toast.show"
+  properties: {
+    title?: string
+    message: string
+    variant: "info" | "success" | "warning" | "error"
+    duration?: number
+  }
+}
+
+export type EventTuiSessionSelect = {
+  id: string
+  type: "tui.session.select"
+  properties: {
+    /**
+     * Session ID to navigate to
+     */
+    sessionID: string
+  }
+}
 
 export type PermissionRequest = {
   id: string
@@ -280,61 +336,6 @@ export type SessionStatus =
   | {
       type: "busy"
     }
-
-export type EventTuiPromptAppend = {
-  id: string
-  type: "tui.prompt.append"
-  properties: {
-    text: string
-  }
-}
-
-export type EventTuiCommandExecute = {
-  id: string
-  type: "tui.command.execute"
-  properties: {
-    command:
-      | "session.list"
-      | "session.new"
-      | "session.share"
-      | "session.interrupt"
-      | "session.compact"
-      | "session.page.up"
-      | "session.page.down"
-      | "session.line.up"
-      | "session.line.down"
-      | "session.half.page.up"
-      | "session.half.page.down"
-      | "session.first"
-      | "session.last"
-      | "prompt.clear"
-      | "prompt.submit"
-      | "agent.cycle"
-      | string
-  }
-}
-
-export type EventTuiToastShow = {
-  id: string
-  type: "tui.toast.show"
-  properties: {
-    title?: string
-    message: string
-    variant: "info" | "success" | "warning" | "error"
-    duration?: number
-  }
-}
-
-export type EventTuiSessionSelect = {
-  id: string
-  type: "tui.session.select"
-  properties: {
-    /**
-     * Session ID to navigate to
-     */
-    sessionID: string
-  }
-}
 
 export type Project = {
   id: string
@@ -790,6 +791,12 @@ export type GlobalEvent = {
   project?: string
   workspace?: string
   payload:
+    | EventTuiPromptAppend
+    | EventTuiCommandExecute
+    | EventTuiToastShow
+    | EventTuiSessionSelect
+    | EventServerConnected
+    | EventGlobalDisposed
     | EventServerInstanceDisposed
     | EventFileEdited
     | EventFileWatcherUpdated
@@ -806,10 +813,6 @@ export type GlobalEvent = {
     | EventTodoUpdated
     | EventSessionStatus
     | EventSessionIdle
-    | EventTuiPromptAppend
-    | EventTuiCommandExecute
-    | EventTuiToastShow
-    | EventTuiSessionSelect
     | EventMcpToolsChanged
     | EventMcpBrowserOpenFailed
     | EventCommandExecuted
@@ -860,8 +863,6 @@ export type GlobalEvent = {
     | EventSessionNextCompactionStarted
     | EventSessionNextCompactionDelta
     | EventSessionNextCompactionEnded
-    | EventServerConnected
-    | EventGlobalDisposed
     | EventCatalogModelUpdated
     | SyncEventMessageUpdated
     | SyncEventMessageRemoved
@@ -1721,14 +1722,20 @@ export type ProviderAuthAuthorization = {
   url: string
   method: "auto" | "code"
   instructions: string
+  followup?: {
+    message: string
+  }
 }
 
-export type ProviderAuthError1 = {
+export type ProviderAuthApiError = {
   name:
     | "BadRequest"
     | "ProviderAuthOauthMissing"
     | "ProviderAuthOauthCodeMissing"
     | "ProviderAuthOauthCallbackFailed"
+    | "ProviderAuthOauthFollowupMissing"
+    | "ProviderAuthOauthFollowupUnavailable"
+    | "ProviderAuthOauthFollowupFailed"
     | "ProviderAuthValidationFailed"
   data: {
     providerID?: string
@@ -1736,6 +1743,12 @@ export type ProviderAuthError1 = {
     message?: string
     kind?: string
   }
+}
+
+export type ProviderAuthFollowupAuthorization = {
+  url: string
+  method: "auto" | "code"
+  instructions: string
 }
 
 export type TextPartInput = {
@@ -1851,6 +1864,64 @@ export type EventTuiSessionSelect2 = {
      */
     sessionID: string
   }
+}
+
+export type UsageEntry = {
+  provider: string
+  displayName: string
+  snapshot: {
+    primary: {
+      usedPercent: number
+      windowMinutes: number | null
+      resetsAt: number | null
+    } | null
+    secondary: {
+      usedPercent: number
+      windowMinutes: number | null
+      resetsAt: number | null
+    } | null
+    tertiary: {
+      usedPercent: number
+      windowMinutes: number | null
+      resetsAt: number | null
+    } | null
+    credits: {
+      hasCredits: boolean
+      unlimited: boolean
+      balance: string | null
+      total?: number | null
+      used?: number | null
+      remaining?: number | null
+    } | null
+    planType:
+      | "guest"
+      | "free"
+      | "go"
+      | "plus"
+      | "pro"
+      | "free_workspace"
+      | "team"
+      | "business"
+      | "education"
+      | "quorum"
+      | "k12"
+      | "enterprise"
+      | "edu"
+      | null
+    updatedAt: number
+  }
+}
+
+export type UsageError = {
+  provider: string
+  message: string
+}
+
+export type UsageResponse = {
+  entries: Array<UsageEntry>
+  error?: string
+  errors?: Array<UsageError>
+  mode?: "used" | "remaining"
 }
 
 export type Workspace = {
@@ -2400,6 +2471,22 @@ export type SyncEventSessionNextCompactionEnded = {
     sessionID: string
     text: string
     include?: string
+  }
+}
+
+export type EventServerConnected = {
+  id: string
+  type: "server.connected"
+  properties: {
+    [key: string]: unknown
+  }
+}
+
+export type EventGlobalDisposed = {
+  id: string
+  type: "global.disposed"
+  properties: {
+    [key: string]: unknown
   }
 }
 
@@ -3126,22 +3213,6 @@ export type EventSessionNextCompactionEnded = {
     sessionID: string
     text: string
     include?: string
-  }
-}
-
-export type EventServerConnected = {
-  id: string
-  type: "server.connected"
-  properties: {
-    [key: string]: unknown
-  }
-}
-
-export type EventGlobalDisposed = {
-  id: string
-  type: "global.disposed"
-  properties: {
-    [key: string]: unknown
   }
 }
 
@@ -5443,9 +5514,9 @@ export type ProviderOauthAuthorizeData = {
 
 export type ProviderOauthAuthorizeErrors = {
   /**
-   * ProviderAuthError
+   * ProviderAuthApiError
    */
-  400: ProviderAuthError1
+  400: ProviderAuthApiError
 }
 
 export type ProviderOauthAuthorizeError = ProviderOauthAuthorizeErrors[keyof ProviderOauthAuthorizeErrors]
@@ -5454,7 +5525,7 @@ export type ProviderOauthAuthorizeResponses = {
   /**
    * Authorization URL and method
    */
-  200: ProviderAuthAuthorization
+  200: ProviderAuthAuthorization | null
 }
 
 export type ProviderOauthAuthorizeResponse = ProviderOauthAuthorizeResponses[keyof ProviderOauthAuthorizeResponses]
@@ -5479,9 +5550,9 @@ export type ProviderOauthCallbackData = {
 
 export type ProviderOauthCallbackErrors = {
   /**
-   * ProviderAuthError
+   * ProviderAuthApiError
    */
-  400: ProviderAuthError1
+  400: ProviderAuthApiError
 }
 
 export type ProviderOauthCallbackError = ProviderOauthCallbackErrors[keyof ProviderOauthCallbackErrors]
@@ -5494,6 +5565,72 @@ export type ProviderOauthCallbackResponses = {
 }
 
 export type ProviderOauthCallbackResponse = ProviderOauthCallbackResponses[keyof ProviderOauthCallbackResponses]
+
+export type ProviderOauthFollowupAuthorizeData = {
+  body?: never
+  path: {
+    providerID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/provider/{providerID}/oauth/followup/authorize"
+}
+
+export type ProviderOauthFollowupAuthorizeErrors = {
+  /**
+   * ProviderAuthApiError
+   */
+  400: ProviderAuthApiError
+}
+
+export type ProviderOauthFollowupAuthorizeError =
+  ProviderOauthFollowupAuthorizeErrors[keyof ProviderOauthFollowupAuthorizeErrors]
+
+export type ProviderOauthFollowupAuthorizeResponses = {
+  /**
+   * Follow-up authorization URL
+   */
+  200: ProviderAuthFollowupAuthorization
+}
+
+export type ProviderOauthFollowupAuthorizeResponse =
+  ProviderOauthFollowupAuthorizeResponses[keyof ProviderOauthFollowupAuthorizeResponses]
+
+export type ProviderOauthFollowupCallbackData = {
+  body?: {
+    code?: string
+  }
+  path: {
+    providerID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/provider/{providerID}/oauth/followup/callback"
+}
+
+export type ProviderOauthFollowupCallbackErrors = {
+  /**
+   * ProviderAuthApiError
+   */
+  400: ProviderAuthApiError
+}
+
+export type ProviderOauthFollowupCallbackError =
+  ProviderOauthFollowupCallbackErrors[keyof ProviderOauthFollowupCallbackErrors]
+
+export type ProviderOauthFollowupCallbackResponses = {
+  /**
+   * OAuth follow-up callback processed successfully
+   */
+  200: boolean
+}
+
+export type ProviderOauthFollowupCallbackResponse =
+  ProviderOauthFollowupCallbackResponses[keyof ProviderOauthFollowupCallbackResponses]
 
 export type SessionListData = {
   body?: never
@@ -7155,6 +7292,28 @@ export type TuiControlResponseResponses = {
 }
 
 export type TuiControlResponseResponse = TuiControlResponseResponses[keyof TuiControlResponseResponses]
+
+export type UsageGetData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    provider?: string
+    refresh?: boolean
+    showUsageValueMode?: "used" | "remaining"
+  }
+  url: "/usage"
+}
+
+export type UsageGetResponses = {
+  /**
+   * Usage response
+   */
+  200: UsageResponse
+}
+
+export type UsageGetResponse = UsageGetResponses[keyof UsageGetResponses]
 
 export type ExperimentalWorkspaceAdapterListData = {
   body?: never
