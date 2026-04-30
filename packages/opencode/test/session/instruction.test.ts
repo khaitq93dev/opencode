@@ -270,6 +270,30 @@ describe("Instruction.system", () => {
       }
     }
   })
+
+  test("returns empty when agent ignores instructions", async () => {
+    await using tmp = await tmpdir({
+      init: async (dir) => {
+        await Bun.write(path.join(dir, "AGENTS.md"), "# Project Instructions")
+      },
+    })
+
+    await Instance.provide({
+      directory: tmp.path,
+      fn: () =>
+        run(
+          Instruction.Service.use((svc) =>
+            Effect.gen(function* () {
+              const paths = yield* svc.systemPaths({ ignoreInstructions: true })
+              expect(paths.size).toBe(0)
+
+              const rules = yield* svc.system({ ignoreInstructions: true })
+              expect(rules).toEqual([])
+            }),
+          ),
+        ),
+    })
+  })
 })
 
 describe("Instruction.systemPaths OPENCODE_CONFIG_DIR", () => {
