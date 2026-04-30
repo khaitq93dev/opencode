@@ -450,7 +450,7 @@ export const layer: Layer.Layer<
         tools: {},
         system: [],
         messages: [
-          ...modelMessages,
+          ...(modelMessages ?? []),
           {
             role: "user",
             content: [{ type: "text", text: nextPrompt }],
