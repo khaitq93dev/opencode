@@ -6,6 +6,8 @@ import { TuiConfig } from "@/cli/cmd/tui/config/tui"
 import { errorMessage } from "@/util/error"
 import { validateSession } from "./validate-session"
 
+const DEFAULT_ATTACH_HEALTH_TIMEOUT_MS = 3000
+
 export const AttachCommand = cmd({
   command: "attach <url>",
   describe: "attach to a running opencode server",
@@ -66,6 +68,39 @@ export const AttachCommand = cmd({
         const auth = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
         return { Authorization: auth }
       })()
+
+      const attachHealthTimeoutMs = Math.max(1, Number(process.env.OPENCODE_ATTACH_HEALTH_TIMEOUT_MS) || DEFAULT_ATTACH_HEALTH_TIMEOUT_MS)
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), attachHealthTimeoutMs)
+      const displayUrl = (() => {
+        try {
+          const parsed = new URL(args.url)
+          parsed.username = ""
+          parsed.password = ""
+          parsed.search = ""
+          return parsed.toString()
+        } catch {
+          return args.url.replace(/\/\/[^/@]*@/, "//[redacted]@").replace(/\?.*$/, "")
+        }
+      })()
+
+      try {
+        const response = await fetch(new URL("/global/health", args.url), {
+          headers,
+          signal: controller.signal,
+        })
+        if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`)
+      } catch (error) {
+        const message = error instanceof Error && error.name === "AbortError"
+          ? `timed out after ${attachHealthTimeoutMs}ms`
+          : error instanceof Error ? error.message : String(error)
+        UI.error(`Unable to connect to opencode server at ${displayUrl}: ${message}`)
+        process.exitCode = 1
+        return
+      } finally {
+        clearTimeout(timer)
+      }
+
       const config = await TuiConfig.get()
 
       try {
