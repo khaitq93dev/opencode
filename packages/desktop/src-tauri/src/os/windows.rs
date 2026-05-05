@@ -461,3 +461,24 @@ pub fn open_in_powershell(path: String) -> Result<(), String> {
 
     Ok(())
 }
+
+pub fn open_in_windows_terminal(path: String) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    let dir = if path.is_dir() {
+        path
+    } else if let Some(parent) = path.parent() {
+        parent.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| format!("Failed to determine current directory: {e}"))?
+    };
+
+    Command::new("wt.exe")
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .args(["-d", &dir.to_string_lossy()])
+        .current_dir(dir)
+        .spawn()
+        .map_err(|e| format!("Failed to start Windows Terminal: {e}"))?;
+
+    Ok(())
+}
