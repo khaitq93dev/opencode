@@ -1,4 +1,5 @@
 import os from "os"
+import { spawn } from "child_process"
 import fuzzysort from "fuzzysort"
 import { Config } from "@/config/config"
 import { mapValues, mergeDeep, omit, pickBy, sortBy } from "remeda"
@@ -28,6 +29,8 @@ import { optionalOmitUndefined, withStatics } from "@/util/schema"
 
 import * as ProviderTransform from "./transform"
 import { ModelID, ProviderID } from "./schema"
+import { Bus } from "@/bus"
+import { TuiEvent } from "@/cli/cmd/tui/event"
 
 const log = Log.create({ service: "provider" })
 
@@ -307,7 +310,39 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
         // Build credential provider options (only pass profile if specified)
         const credentialProviderOptions = profile ? { profile } : {}
 
-        providerOptions.credentialProvider = fromNodeProviderChain(credentialProviderOptions)
+        const rawProvider = fromNodeProviderChain(credentialProviderOptions)
+        providerOptions.credentialProvider = async () => {
+          try {
+            return await rawProvider()
+          } catch (e) {
+            if (e instanceof Error && e.name === "CredentialsProviderError") {
+              void Bus.publish(TuiEvent.ToastShow, {
+                variant: "warning",
+                message: "AWS SSO session expired — re-authenticating...",
+                duration: 5000,
+              })
+              await new Promise<void>((resolve, reject) => {
+                const args = ["sso", "login", ...(profile ? ["--profile", profile] : [])]
+                const child = spawn("aws", args, { stdio: "pipe" })
+                child.on("exit", (code) => {
+                  if (code === 0) {
+                    void Bus.publish(TuiEvent.ToastShow, {
+                      variant: "success",
+                      message: "AWS SSO re-authentication successful",
+                      duration: 5000,
+                    })
+                    resolve()
+                  } else {
+                    reject(e)
+                  }
+                })
+                child.on("error", () => reject(e))
+              })
+              return await rawProvider()
+            }
+            throw e
+          }
+        }
       }
 
       // Add custom endpoint if specified (endpoint takes precedence over baseURL)
