@@ -6,8 +6,6 @@ export type ClientOptions = {
 
 export type Event =
   | EventServerInstanceDisposed
-  | EventFileEdited
-  | EventFileWatcherUpdated
   | EventLspClientDiagnostics
   | EventLspUpdated
   | EventMessagePartDelta
@@ -17,13 +15,15 @@ export type Event =
   | EventSessionError
   | EventInstallationUpdated
   | EventInstallationUpdateAvailable
+  | EventSessionStatus
+  | EventSessionIdle
   | EventQuestionAsked
   | EventQuestionReplied
   | EventQuestionRejected
-  | EventTodoUpdated
-  | EventSessionStatus
-  | EventSessionIdle
   | EventSessionCompacted
+  | EventFileEdited
+  | EventFileWatcherUpdated
+  | EventTodoUpdated
   | EventTuiPromptAppend
   | EventTuiCommandExecute
   | EventTuiToastShow1
@@ -32,12 +32,12 @@ export type Event =
   | EventMcpBrowserOpenFailed
   | EventCommandExecuted
   | EventProjectUpdated
+  | EventWorktreeReady
+  | EventWorktreeFailed
   | EventVcsBranchUpdated
   | EventWorkspaceReady
   | EventWorkspaceFailed
   | EventWorkspaceStatus
-  | EventWorktreeReady
-  | EventWorktreeFailed
   | EventPtyCreated
   | EventPtyUpdated
   | EventPtyExited
@@ -102,6 +102,15 @@ export type WellKnownAuth = {
 }
 
 export type Auth = OAuth | ApiAuth | WellKnownAuth
+
+export type LiveAutomationRun = {
+  id: string
+  automationID: string
+  projectID: string
+  directory: string
+  title: string
+  status: "queued" | "preparing" | "running"
+}
 
 export type PermissionRequest = {
   id: string
@@ -187,6 +196,28 @@ export type ApiError = {
   }
 }
 
+export type SessionStatus =
+  | {
+      type: "idle"
+    }
+  | {
+      type: "retry"
+      attempt: number
+      message: string
+      action?: {
+        reason: string
+        provider: string
+        title: string
+        message: string
+        label: string
+        link?: string
+      }
+      next: number
+    }
+  | {
+      type: "busy"
+    }
+
 export type QuestionOption = {
   /**
    * Display text (1-5 words, concise)
@@ -257,28 +288,6 @@ export type Todo = {
    */
   priority: string
 }
-
-export type SessionStatus =
-  | {
-      type: "idle"
-    }
-  | {
-      type: "retry"
-      attempt: number
-      message: string
-      action?: {
-        reason: string
-        provider: string
-        title: string
-        message: string
-        label: string
-        link?: string
-      }
-      next: number
-    }
-  | {
-      type: "busy"
-    }
 
 export type EventTuiPromptAppend = {
   id: string
@@ -780,8 +789,6 @@ export type GlobalEvent = {
   workspace?: string
   payload:
     | EventServerInstanceDisposed
-    | EventFileEdited
-    | EventFileWatcherUpdated
     | EventLspClientDiagnostics
     | EventLspUpdated
     | EventMessagePartDelta
@@ -791,13 +798,15 @@ export type GlobalEvent = {
     | EventSessionError
     | EventInstallationUpdated
     | EventInstallationUpdateAvailable
+    | EventSessionStatus
+    | EventSessionIdle
     | EventQuestionAsked
     | EventQuestionReplied
     | EventQuestionRejected
-    | EventTodoUpdated
-    | EventSessionStatus
-    | EventSessionIdle
     | EventSessionCompacted
+    | EventFileEdited
+    | EventFileWatcherUpdated
+    | EventTodoUpdated
     | EventTuiPromptAppend
     | EventTuiCommandExecute
     | EventTuiToastShow
@@ -806,12 +815,12 @@ export type GlobalEvent = {
     | EventMcpBrowserOpenFailed
     | EventCommandExecuted
     | EventProjectUpdated
+    | EventWorktreeReady
+    | EventWorktreeFailed
     | EventVcsBranchUpdated
     | EventWorkspaceReady
     | EventWorkspaceFailed
     | EventWorkspaceStatus
-    | EventWorktreeReady
-    | EventWorktreeFailed
     | EventPtyCreated
     | EventPtyUpdated
     | EventPtyExited
@@ -1283,6 +1292,200 @@ export type Config = {
   }
 }
 
+export type Automation = {
+  id: string
+  projectID: string
+  directory: string
+  title: string
+  enabled: boolean
+  kind: "standalone" | "thread"
+  threadID?: string
+  prompt: string
+  schedule:
+    | {
+        type: "interval"
+        everyMinutes: number
+      }
+    | {
+        type: "daily"
+        time: string
+        timezone: string
+      }
+    | {
+        type: "weekly"
+        days: Array<"sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat">
+        time: string
+        timezone: string
+      }
+  executionMode: "local" | "worktree"
+  model: string
+  reasoningEffort?: "none" | "low" | "medium" | "high"
+  permissionProfile:
+    | "read_only"
+    | "repo_write_no_network"
+    | "repo_write_with_tests"
+    | "repo_write_network_requires_approval"
+  notificationBehavior: "inbox" | "auto_archive_no_findings"
+  maxRuntimeMinutes?: number
+  time: {
+    created: number
+    updated: number
+    lastRun?: number
+    nextRun?: number
+    starts?: number
+    ends?: number
+  }
+}
+
+export type AutomationCreateInput = {
+  title: string
+  enabled?: boolean
+  kind?: "standalone" | "thread"
+  threadID?: string
+  prompt: string
+  schedule:
+    | {
+        type: "interval"
+        everyMinutes: number
+      }
+    | {
+        type: "daily"
+        time: string
+        timezone: string
+      }
+    | {
+        type: "weekly"
+        days: Array<"sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat">
+        time: string
+        timezone: string
+      }
+  executionMode?: "local" | "worktree"
+  model?: string
+  reasoningEffort?: "none" | "low" | "medium" | "high"
+  permissionProfile?:
+    | "read_only"
+    | "repo_write_no_network"
+    | "repo_write_with_tests"
+    | "repo_write_network_requires_approval"
+  notificationBehavior?: "inbox" | "auto_archive_no_findings"
+  maxRuntimeMinutes?: number
+  startsAt?: number
+  endsAt?: number
+}
+
+export type AutomationRun = {
+  id: string
+  automationID: string
+  projectID: string
+  directory: string
+  sessionID?: string
+  status:
+    | "queued"
+    | "preparing"
+    | "running"
+    | "needs_approval"
+    | "completed_with_findings"
+    | "completed_no_findings"
+    | "failed"
+    | "cancelled"
+  promptSnapshot: string
+  modelSnapshot: string
+  executionModeSnapshot: "local" | "worktree"
+  scheduleSnapshot:
+    | {
+        type: "interval"
+        everyMinutes: number
+      }
+    | {
+        type: "daily"
+        time: string
+        timezone: string
+      }
+    | {
+        type: "weekly"
+        days: Array<"sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat">
+        time: string
+        timezone: string
+      }
+  worktreePath?: string
+  branchName?: string
+  summary?: string
+  result?: "findings" | "no_findings" | "needs_approval" | "failed"
+  findingsCount: number
+  diffStats?: {
+    additions: number
+    deletions: number
+    files: number
+  }
+  error?: string
+  time: {
+    created: number
+    updated: number
+    queued: number
+    started?: number
+    completed?: number
+    read?: number
+    archived?: number
+  }
+}
+
+export type NotFoundError = {
+  name: "NotFoundError"
+  data: {
+    message: string
+  }
+}
+
+export type AutomationFinding = {
+  id: string
+  runID: string
+  title: string
+  severity: "low" | "medium" | "high"
+  details: string
+  filesChanged: Array<string>
+  recommendedNextAction?: string
+  time: {
+    created: number
+    updated: number
+  }
+}
+
+export type AutomationUpdateInput = {
+  title?: string
+  enabled?: boolean
+  kind?: "standalone" | "thread"
+  threadID?: string
+  prompt?: string
+  schedule?:
+    | {
+        type: "interval"
+        everyMinutes: number
+      }
+    | {
+        type: "daily"
+        time: string
+        timezone: string
+      }
+    | {
+        type: "weekly"
+        days: Array<"sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat">
+        time: string
+        timezone: string
+      }
+  executionMode?: "local" | "worktree"
+  model?: string
+  reasoningEffort?: "none" | "low" | "medium" | "high"
+  permissionProfile?:
+    | "read_only"
+    | "repo_write_no_network"
+    | "repo_write_with_tests"
+    | "repo_write_network_requires_approval"
+  notificationBehavior?: "inbox" | "auto_archive_no_findings"
+  maxRuntimeMinutes?: number
+  startsAt?: number
+  endsAt?: number
+}
+
 export type Model = {
   id: string
   providerID: string
@@ -1624,13 +1827,6 @@ export type McpStatus =
 
 export type McpUnsupportedOAuthError = {
   error: string
-}
-
-export type NotFoundError = {
-  name: "NotFoundError"
-  data: {
-    message: string
-  }
 }
 
 export type EffectHttpApiErrorForbidden = {
@@ -2339,23 +2535,6 @@ export type EventServerInstanceDisposed = {
   }
 }
 
-export type EventFileEdited = {
-  id: string
-  type: "file.edited"
-  properties: {
-    file: string
-  }
-}
-
-export type EventFileWatcherUpdated = {
-  id: string
-  type: "file.watcher.updated"
-  properties: {
-    file: string
-    event: "add" | "change" | "unlink"
-  }
-}
-
 export type EventLspClientDiagnostics = {
   id: string
   type: "lsp.client.diagnostics"
@@ -2442,6 +2621,23 @@ export type EventInstallationUpdateAvailable = {
   }
 }
 
+export type EventSessionStatus = {
+  id: string
+  type: "session.status"
+  properties: {
+    sessionID: string
+    status: SessionStatus
+  }
+}
+
+export type EventSessionIdle = {
+  id: string
+  type: "session.idle"
+  properties: {
+    sessionID: string
+  }
+}
+
 export type EventQuestionAsked = {
   id: string
   type: "question.asked"
@@ -2460,37 +2656,37 @@ export type EventQuestionRejected = {
   properties: QuestionRejected
 }
 
+export type EventSessionCompacted = {
+  id: string
+  type: "session.compacted"
+  properties: {
+    sessionID: string
+  }
+}
+
+export type EventFileEdited = {
+  id: string
+  type: "file.edited"
+  properties: {
+    file: string
+  }
+}
+
+export type EventFileWatcherUpdated = {
+  id: string
+  type: "file.watcher.updated"
+  properties: {
+    file: string
+    event: "add" | "change" | "unlink"
+  }
+}
+
 export type EventTodoUpdated = {
   id: string
   type: "todo.updated"
   properties: {
     sessionID: string
     todos: Array<Todo>
-  }
-}
-
-export type EventSessionStatus = {
-  id: string
-  type: "session.status"
-  properties: {
-    sessionID: string
-    status: SessionStatus
-  }
-}
-
-export type EventSessionIdle = {
-  id: string
-  type: "session.idle"
-  properties: {
-    sessionID: string
-  }
-}
-
-export type EventSessionCompacted = {
-  id: string
-  type: "session.compacted"
-  properties: {
-    sessionID: string
   }
 }
 
@@ -2528,6 +2724,23 @@ export type EventProjectUpdated = {
   properties: Project
 }
 
+export type EventWorktreeReady = {
+  id: string
+  type: "worktree.ready"
+  properties: {
+    name: string
+    branch: string
+  }
+}
+
+export type EventWorktreeFailed = {
+  id: string
+  type: "worktree.failed"
+  properties: {
+    message: string
+  }
+}
+
 export type EventVcsBranchUpdated = {
   id: string
   type: "vcs.branch.updated"
@@ -2558,23 +2771,6 @@ export type EventWorkspaceStatus = {
   properties: {
     workspaceID: string
     status: "connected" | "connecting" | "disconnected" | "error"
-  }
-}
-
-export type EventWorktreeReady = {
-  id: string
-  type: "worktree.ready"
-  properties: {
-    name: string
-    branch: string
-  }
-}
-
-export type EventWorktreeFailed = {
-  id: string
-  type: "worktree.failed"
-  properties: {
-    message: string
   }
 }
 
@@ -3434,6 +3630,25 @@ export type GlobalHealthResponses = {
 
 export type GlobalHealthResponse = GlobalHealthResponses[keyof GlobalHealthResponses]
 
+export type GlobalAutomationRunningData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/global/automation/running"
+}
+
+export type GlobalAutomationRunningResponses = {
+  /**
+   * Running automation runs
+   */
+  200: {
+    count: number
+    runs: Array<LiveAutomationRun>
+  }
+}
+
+export type GlobalAutomationRunningResponse = GlobalAutomationRunningResponses[keyof GlobalAutomationRunningResponses]
+
 export type GlobalEventData = {
   body?: never
   path?: never
@@ -3560,6 +3775,454 @@ export type EventSubscribeResponses = {
 }
 
 export type EventSubscribeResponse = EventSubscribeResponses[keyof EventSubscribeResponses]
+
+export type AutomationListData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/automation"
+}
+
+export type AutomationListResponses = {
+  /**
+   * List of automations
+   */
+  200: Array<Automation>
+}
+
+export type AutomationListResponse = AutomationListResponses[keyof AutomationListResponses]
+
+export type AutomationCreateData = {
+  body?: AutomationCreateInput
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/automation"
+}
+
+export type AutomationCreateErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type AutomationCreateError = AutomationCreateErrors[keyof AutomationCreateErrors]
+
+export type AutomationCreateResponses = {
+  /**
+   * Created automation
+   */
+  200: Automation
+}
+
+export type AutomationCreateResponse = AutomationCreateResponses[keyof AutomationCreateResponses]
+
+export type AutomationRunsData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    automationID?: string
+    inbox?: "true" | "false"
+    archived?: "true" | "false"
+    limit?: string
+  }
+  url: "/automation/runs"
+}
+
+export type AutomationRunsResponses = {
+  /**
+   * List of automation runs
+   */
+  200: Array<AutomationRun>
+}
+
+export type AutomationRunsResponse = AutomationRunsResponses[keyof AutomationRunsResponses]
+
+export type AutomationRunGetData = {
+  body?: never
+  path: {
+    runID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/automation/runs/{runID}"
+}
+
+export type AutomationRunGetErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type AutomationRunGetError = AutomationRunGetErrors[keyof AutomationRunGetErrors]
+
+export type AutomationRunGetResponses = {
+  /**
+   * Automation run
+   */
+  200: AutomationRun
+}
+
+export type AutomationRunGetResponse = AutomationRunGetResponses[keyof AutomationRunGetResponses]
+
+export type AutomationRunFindingsData = {
+  body?: never
+  path: {
+    runID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/automation/runs/{runID}/findings"
+}
+
+export type AutomationRunFindingsErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type AutomationRunFindingsError = AutomationRunFindingsErrors[keyof AutomationRunFindingsErrors]
+
+export type AutomationRunFindingsResponses = {
+  /**
+   * Automation findings
+   */
+  200: Array<AutomationFinding>
+}
+
+export type AutomationRunFindingsResponse = AutomationRunFindingsResponses[keyof AutomationRunFindingsResponses]
+
+export type AutomationRunDiffData = {
+  body?: never
+  path: {
+    runID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/automation/runs/{runID}/diff"
+}
+
+export type AutomationRunDiffErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type AutomationRunDiffError = AutomationRunDiffErrors[keyof AutomationRunDiffErrors]
+
+export type AutomationRunDiffResponses = {
+  /**
+   * Automation run diff
+   */
+  200: Array<SnapshotFileDiff>
+}
+
+export type AutomationRunDiffResponse = AutomationRunDiffResponses[keyof AutomationRunDiffResponses]
+
+export type AutomationRunReadData = {
+  body?: {
+    read?: boolean
+  }
+  path: {
+    runID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/automation/runs/{runID}/read"
+}
+
+export type AutomationRunReadErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type AutomationRunReadError = AutomationRunReadErrors[keyof AutomationRunReadErrors]
+
+export type AutomationRunReadResponses = {
+  /**
+   * Automation run
+   */
+  200: AutomationRun
+}
+
+export type AutomationRunReadResponse = AutomationRunReadResponses[keyof AutomationRunReadResponses]
+
+export type AutomationRunArchiveData = {
+  body?: {
+    archived?: boolean
+  }
+  path: {
+    runID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/automation/runs/{runID}/archive"
+}
+
+export type AutomationRunArchiveErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type AutomationRunArchiveError = AutomationRunArchiveErrors[keyof AutomationRunArchiveErrors]
+
+export type AutomationRunArchiveResponses = {
+  /**
+   * Automation run
+   */
+  200: AutomationRun
+}
+
+export type AutomationRunArchiveResponse = AutomationRunArchiveResponses[keyof AutomationRunArchiveResponses]
+
+export type AutomationRunCancelData = {
+  body?: never
+  path: {
+    runID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/automation/runs/{runID}/cancel"
+}
+
+export type AutomationRunCancelErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type AutomationRunCancelError = AutomationRunCancelErrors[keyof AutomationRunCancelErrors]
+
+export type AutomationRunCancelResponses = {
+  /**
+   * Automation run
+   */
+  200: AutomationRun
+}
+
+export type AutomationRunCancelResponse = AutomationRunCancelResponses[keyof AutomationRunCancelResponses]
+
+export type AutomationDeleteData = {
+  body?: never
+  path: {
+    automationID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/automation/{automationID}"
+}
+
+export type AutomationDeleteErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type AutomationDeleteError = AutomationDeleteErrors[keyof AutomationDeleteErrors]
+
+export type AutomationDeleteResponses = {
+  /**
+   * Deleted
+   */
+  200: boolean
+}
+
+export type AutomationDeleteResponse = AutomationDeleteResponses[keyof AutomationDeleteResponses]
+
+export type AutomationGetData = {
+  body?: never
+  path: {
+    automationID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/automation/{automationID}"
+}
+
+export type AutomationGetErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type AutomationGetError = AutomationGetErrors[keyof AutomationGetErrors]
+
+export type AutomationGetResponses = {
+  /**
+   * Automation
+   */
+  200: Automation
+}
+
+export type AutomationGetResponse = AutomationGetResponses[keyof AutomationGetResponses]
+
+export type AutomationUpdateData = {
+  body?: AutomationUpdateInput
+  path: {
+    automationID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/automation/{automationID}"
+}
+
+export type AutomationUpdateErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type AutomationUpdateError = AutomationUpdateErrors[keyof AutomationUpdateErrors]
+
+export type AutomationUpdateResponses = {
+  /**
+   * Updated automation
+   */
+  200: Automation
+}
+
+export type AutomationUpdateResponse = AutomationUpdateResponses[keyof AutomationUpdateResponses]
+
+export type AutomationDuplicateData = {
+  body?: never
+  path: {
+    automationID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/automation/{automationID}/duplicate"
+}
+
+export type AutomationDuplicateErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type AutomationDuplicateError = AutomationDuplicateErrors[keyof AutomationDuplicateErrors]
+
+export type AutomationDuplicateResponses = {
+  /**
+   * Duplicated automation
+   */
+  200: Automation
+}
+
+export type AutomationDuplicateResponse = AutomationDuplicateResponses[keyof AutomationDuplicateResponses]
+
+export type AutomationRunNowData = {
+  body?: never
+  path: {
+    automationID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/automation/{automationID}/run"
+}
+
+export type AutomationRunNowErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type AutomationRunNowError = AutomationRunNowErrors[keyof AutomationRunNowErrors]
+
+export type AutomationRunNowResponses = {
+  /**
+   * Queued automation run
+   */
+  200: AutomationRun
+}
+
+export type AutomationRunNowResponse = AutomationRunNowResponses[keyof AutomationRunNowResponses]
 
 export type ConfigGetData = {
   body?: never
