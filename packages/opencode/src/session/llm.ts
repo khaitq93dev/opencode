@@ -18,6 +18,7 @@ import { PermissionID } from "@/permission/schema"
 import { Bus } from "@/bus"
 import { Wildcard } from "@/util/wildcard"
 import { SessionID } from "@/session/schema"
+import { MCP } from "@/mcp"
 import { Auth } from "@/auth"
 import { Installation } from "@/installation"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
@@ -63,7 +64,7 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/LL
 const live: Layer.Layer<
   Service,
   never,
-  Auth.Service | Config.Service | Provider.Service | Plugin.Service | Permission.Service
+  Auth.Service | Config.Service | Provider.Service | Plugin.Service | Permission.Service | MCP.Service
 > = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -72,6 +73,7 @@ const live: Layer.Layer<
     const provider = yield* Provider.Service
     const plugin = yield* Plugin.Service
     const perm = yield* Permission.Service
+    const mcp = yield* MCP.Service
 
     const run = Effect.fn("LLM.run")(function* (input: StreamRequest) {
       const l = log
@@ -99,6 +101,16 @@ const live: Layer.Layer<
 
       // TODO: move this to a proper hook
       const isOpenaiOauth = item.id === "openai" && info?.type === "oauth"
+      const extra = yield* Effect.all([mcp.status(), mcp.serverInstructions()], { concurrency: "unbounded" }).pipe(
+        Effect.map(([status, map]) =>
+          Object.entries(status).flatMap(([name, item]) => {
+            const text = map[name]?.trim()
+            if (item.status !== "connected" || !text) return []
+            return [`<mcp-server name="${name}"><![CDATA[\n${text}\n]]></mcp-server>`]
+          }),
+        ),
+        Effect.orElseSucceed(() => [] as string[]),
+      )
 
       const system: string[] = []
       system.push(
@@ -109,6 +121,7 @@ const live: Layer.Layer<
           ...input.system,
           // any custom prompt from last user message
           ...(input.user.system ? [input.user.system] : []),
+          ...extra,
         ]
           .filter((x) => x)
           .join("\n"),
@@ -442,6 +455,7 @@ export const defaultLayer = Layer.suspend(() =>
   layer.pipe(
     Layer.provide(Auth.defaultLayer),
     Layer.provide(Config.defaultLayer),
+    Layer.provide(MCP.defaultLayer),
     Layer.provide(Provider.defaultLayer),
     Layer.provide(Plugin.defaultLayer),
   ),
