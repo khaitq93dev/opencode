@@ -1,7 +1,8 @@
 import type { AssistantMessage } from "@opencode-ai/sdk/v2"
+import { createMemo, Show } from "solid-js"
+import { useTuiConfig } from "../../context/tui-config"
 import type { TuiPlugin, TuiPluginApi } from "@opencode-ai/plugin/tui"
 import type { InternalTuiPlugin } from "../../plugin/internal"
-import { createMemo } from "solid-js"
 
 const id = "internal:sidebar-context"
 
@@ -33,15 +34,22 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
     }
   })
 
+  const tuiConfig = useTuiConfig()
   return (
-    <box>
-      <text fg={theme().text}>
-        <b>Context</b>
-      </text>
-      <text fg={theme().textMuted}>{state().tokens.toLocaleString()} tokens</text>
-      <text fg={theme().textMuted}>{state().percent ?? 0}% used</text>
-      <text fg={theme().textMuted}>{money.format(cost())} spent</text>
-    </box>
+    <Show when={(tuiConfig.sidebar?.context ?? true) || (tuiConfig.sidebar?.cost ?? true)}>
+      <box>
+        <Show when={tuiConfig.sidebar?.context ?? true}>
+          <text fg={theme().text}>
+            <b>Context</b>
+          </text>
+          <text fg={theme().textMuted}>{state().tokens.toLocaleString()} tokens</text>
+          <text fg={theme().textMuted}>{state().percent ?? 0}% used</text>
+        </Show>
+        <Show when={tuiConfig.sidebar?.cost ?? true}>
+          <text fg={theme().textMuted}>{money.format(cost())} spent</text>
+        </Show>
+      </box>
+    </Show>
   )
 }
 

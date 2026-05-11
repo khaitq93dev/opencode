@@ -57,6 +57,7 @@ import {
 } from "../dialog-workspace-create"
 import { DialogWorkspaceUnavailable } from "../dialog-workspace-unavailable"
 import { useArgs } from "@tui/context/args"
+import { useTuiConfig } from "../../context/tui-config.tsx"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { type WorkspaceStatus } from "../workspace-label"
 import { useCommandPalette } from "../../context/command-palette"
@@ -1454,6 +1455,8 @@ export function Prompt(props: PromptProps) {
     }
   })
 
+  const tuiConfig = useTuiConfig()
+
   return (
     <>
       <box ref={(r: BoxRenderable) => (anchor = r)} visible={props.visible !== false}>
@@ -1740,7 +1743,10 @@ export function Prompt(props: PromptProps) {
                     <Match when={usage()}>
                       {(item) => (
                         <text fg={theme.textMuted} wrapMode="none">
-                          {[item().context, item().cost].filter(Boolean).join(" · ")}
+                          {[
+                            (tuiConfig.session_bar?.context ?? true) ? item().context : undefined,
+                            (tuiConfig.session_bar?.cost ?? true) ? item().cost : undefined,
+                          ].filter(Boolean).join(" · ")}
                         </text>
                       )}
                     </Match>
