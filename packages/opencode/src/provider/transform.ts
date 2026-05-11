@@ -6,6 +6,9 @@ import type * as Provider from "./provider"
 import type * as ModelsDev from "./models"
 import { iife } from "@/util/iife"
 import { Flag } from "@opencode-ai/core/flag/flag"
+import * as Log from "@opencode-ai/core/util/log"
+
+const log = Log.create({ service: "transform" })
 
 type Modality = NonNullable<ModelsDev.Model["modalities"]>["input"][number]
 
@@ -339,9 +342,15 @@ function normalizeMessages(
   return msgs
 }
 
-function applyCaching(msgs: ModelMessage[], model: Provider.Model): ModelMessage[] {
+function applyCaching(msgs: ModelMessage[], model: Provider.Model, options?: Record<string, unknown>): ModelMessage[] {
   const system = msgs.filter((msg) => msg.role === "system").slice(0, 2)
   const final = msgs.filter((msg) => msg.role !== "system").slice(-2)
+
+  const ttl = options?.cache_point_ttl as string | undefined
+  const bedrockCachePoint: Record<string, unknown> = { type: "default" }
+  if (ttl) {
+    bedrockCachePoint.ttl = ttl
+  }
 
   const providerOptions = {
     anthropic: {
@@ -351,7 +360,7 @@ function applyCaching(msgs: ModelMessage[], model: Provider.Model): ModelMessage
       cacheControl: { type: "ephemeral" },
     },
     bedrock: {
-      cachePoint: { type: "default" },
+      cachePoint: bedrockCachePoint,
     },
     openaiCompatible: {
       cache_control: { type: "ephemeral" },
@@ -386,6 +395,12 @@ function applyCaching(msgs: ModelMessage[], model: Provider.Model): ModelMessage
 
     msg.providerOptions = mergeDeep(msg.providerOptions ?? {}, providerOptions)
   }
+
+  log.info("cache points applied", {
+    messageCount: unique([...system, ...final]).length,
+    providerID: model.providerID,
+    ttl,
+  })
 
   return msgs
 }
@@ -439,10 +454,12 @@ export function message(msgs: ModelMessage[], model: Provider.Model, options: Re
       model.id.includes("anthropic") ||
       model.id.includes("claude") ||
       model.api.npm === "@ai-sdk/anthropic" ||
-      model.api.npm === "@ai-sdk/alibaba") &&
+      model.api.npm === "@ai-sdk/alibaba" ||
+      model.providerID.includes("bedrock") ||
+      model.api.npm === "@ai-sdk/amazon-bedrock") &&
     model.api.npm !== "@ai-sdk/gateway"
   ) {
-    msgs = applyCaching(msgs, model)
+    msgs = applyCaching(msgs, model, options)
   }
 
   // Remap providerOptions keys from stored providerID to expected SDK key
