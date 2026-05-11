@@ -139,12 +139,6 @@ const live: Layer.Layer<
             providerOptions: item.options,
           })
       const options = mergeOptions(mergeOptions(mergeOptions(base, input.model.options), input.agent.options), variant)
-      if (options.reasoningEffort === "none") {
-        delete options.reasoningSummary
-        if (Array.isArray(options.include) && options.include.every((item) => item === "reasoning.encrypted_content")) {
-          delete options.include
-        }
-      }
       if (isOpenaiOauth) {
         options.instructions = system.join("\n")
       }
