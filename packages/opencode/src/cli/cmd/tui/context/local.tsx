@@ -3,6 +3,7 @@ import { createSimpleContext } from "./helper"
 import { batch, createEffect, createMemo } from "solid-js"
 import { useSync } from "@tui/context/sync"
 import { useTheme } from "@tui/context/theme"
+import { useTuiConfig } from "@tui/context/tui-config"
 import { uniqueBy } from "remeda"
 import path from "path"
 import { Global } from "@opencode-ai/core/global"
@@ -21,12 +22,25 @@ export function parseModel(model: string) {
   }
 }
 
+export function resolveThemeFallback(
+  current: { providerID: string; modelID: string } | undefined,
+  providers: any[],
+  tuiTheme: string | undefined,
+): string {
+  if (!current) return tuiTheme ?? "opencode"
+  const provider = providers.find((x) => x.id === current.providerID)
+  if (!provider) return tuiTheme ?? "opencode"
+  const modelInfo = provider.models[current.modelID]
+  return modelInfo?.theme ?? provider.theme ?? tuiTheme ?? "opencode"
+}
+
 export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
   name: "Local",
   init: () => {
     const sync = useSync()
     const sdk = useSDK()
     const toast = useToast()
+    const tuiConfig = useTuiConfig()
 
     function isModelValid(model: { providerID: string; modelID: string }) {
       const provider = sync.data.provider.find((x) => x.id === model.providerID)
@@ -406,6 +420,16 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         message: `Agent ${value.name}'s configured model ${value.model.providerID}/${value.model.modelID} is not valid`,
         duration: 3000,
       })
+    })
+
+    const themeApi = useTheme()
+
+    // Automatically update theme when model changes
+    createEffect(() => {
+      const targetTheme = resolveThemeFallback(model.current(), sync.data.provider, tuiConfig.theme)
+      if (targetTheme && themeApi.has(targetTheme)) {
+        themeApi.set(targetTheme)
+      }
     })
 
     const result = {
