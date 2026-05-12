@@ -5,6 +5,7 @@ import { Permission } from "@/permission"
 import { PermissionID } from "@/permission/schema"
 import { SessionShare } from "@/share/session"
 import { Session } from "@/session/session"
+import { SessionGoal } from "@/session/goal"
 import { SessionCompaction } from "@/session/compaction"
 import { MessageV2 } from "@/session/message-v2"
 import { SessionPrompt } from "@/session/prompt"
@@ -24,6 +25,8 @@ import {
   CommandPayload,
   DiffQuery,
   ForkPayload,
+  GoalCreatePayload,
+  GoalUpdatePayload,
   InitPayload,
   ListQuery,
   MessagesQuery,
@@ -34,6 +37,7 @@ import {
   SummarizePayload,
   UpdatePayload,
 } from "../groups/session"
+import * as ApiError from "../errors"
 import * as SessionError from "./session-errors"
 
 const tryParseJson = (text: string) =>
@@ -45,6 +49,7 @@ const tryParseJson = (text: string) =>
 export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", (handlers) =>
   Effect.gen(function* () {
     const session = yield* Session.Service
+    const goalSvc = yield* SessionGoal.Service
     const shareSvc = yield* SessionShare.Service
     const promptSvc = yield* SessionPrompt.Service
     const revertSvc = yield* SessionRevert.Service
@@ -90,6 +95,47 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const todo = Effect.fn("SessionHttpApi.todo")(function* (ctx: { params: { sessionID: SessionID } }) {
       yield* requireSession(ctx.params.sessionID)
       return yield* todoSvc.get(ctx.params.sessionID)
+    })
+
+    const goal = Effect.fn("SessionHttpApi.goal")(function* (ctx: { params: { sessionID: SessionID } }) {
+      yield* SessionError.mapStorageNotFound(session.get(ctx.params.sessionID))
+      return (yield* goalSvc.get(ctx.params.sessionID)) ?? null
+    })
+
+    const goalCreate = Effect.fn("SessionHttpApi.goalCreate")(function* (ctx: {
+      params: { sessionID: SessionID }
+      payload: typeof GoalCreatePayload.Type
+    }) {
+      yield* SessionError.mapStorageNotFound(session.get(ctx.params.sessionID))
+      const created = yield* goalSvc
+        .create({ ...ctx.payload, sessionID: ctx.params.sessionID })
+        .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+      yield* promptSvc.continueGoal(ctx.params.sessionID).pipe(Effect.ignore, Effect.forkIn(scope))
+      return created
+    })
+
+    const goalUpdate = Effect.fn("SessionHttpApi.goalUpdate")(function* (ctx: {
+      params: { sessionID: SessionID }
+      payload: typeof GoalUpdatePayload.Type
+    }) {
+      yield* SessionError.mapStorageNotFound(session.get(ctx.params.sessionID))
+      const updated = yield* goalSvc
+        .update({ ...ctx.payload, sessionID: ctx.params.sessionID })
+        .pipe(
+          Effect.mapError((error) =>
+            NotFoundError.isInstance(error) ? ApiError.notFound(error.data.message) : new HttpApiError.BadRequest({}),
+          ),
+        )
+      if (updated.status === "active") {
+        yield* promptSvc.continueGoal(ctx.params.sessionID).pipe(Effect.ignore, Effect.forkIn(scope))
+      }
+      return updated
+    })
+
+    const goalClear = Effect.fn("SessionHttpApi.goalClear")(function* (ctx: { params: { sessionID: SessionID } }) {
+      yield* SessionError.mapStorageNotFound(session.get(ctx.params.sessionID))
+      yield* goalSvc.clear(ctx.params.sessionID)
+      return true
     })
 
     const diff = Effect.fn("SessionHttpApi.diff")(function* (ctx: {
@@ -393,6 +439,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("get", get)
       .handle("children", children)
       .handle("todo", todo)
+      .handle("goal", goal)
+      .handle("goalCreate", goalCreate)
+      .handle("goalUpdate", goalUpdate)
+      .handle("goalClear", goalClear)
       .handle("diff", diff)
       .handle("messages", messages)
       .handle("message", message)

@@ -21,6 +21,7 @@ import { Image } from "../../src/image/image"
 import { ModelID, ProviderID } from "../../src/provider/schema"
 import { Question } from "../../src/question"
 import { Todo } from "../../src/session/todo"
+import { SessionGoal } from "@/session/goal"
 import { Session } from "@/session/session"
 import { SessionMessageTable } from "../../src/session/session.sql"
 import { LLM } from "../../src/session/llm"
@@ -108,6 +109,16 @@ function errorTool(parts: MessageV2.Part[]) {
   return part?.state.status === "error" ? (part as ErrorToolPart) : undefined
 }
 
+function requestToolNames(body: Record<string, unknown>) {
+  const tools = Array.isArray(body.tools) ? body.tools : []
+  return tools.flatMap((item) => {
+    if (!item || typeof item !== "object") return []
+    const tool = item as { name?: unknown; function?: { name?: unknown } }
+    const name = typeof tool.name === "string" ? tool.name : tool.function?.name
+    return typeof name === "string" ? [name] : []
+  })
+}
+
 const mcp = Layer.succeed(
   MCP.Service,
   MCP.Service.of({
@@ -166,6 +177,7 @@ const blockingProcessor = Layer.succeed(
 function makeHttp(input?: { processor?: "blocking" }) {
   const deps = Layer.mergeAll(
     Session.defaultLayer,
+    SessionGoal.defaultLayer,
     Snapshot.defaultLayer,
     LLM.defaultLayer,
     Env.defaultLayer,
@@ -589,6 +601,416 @@ it.instance(
 
       expect(yield* llm.hits).toHaveLength(2)
       expect(yield* llm.pending).toBe(0)
+    }),
+  { git: true },
+)
+
+it.instance(
+  "goal continuation waits while user input is unanswered",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const goals = yield* SessionGoal.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({
+        title: "Goal continuation waits",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* goals.create({ sessionID: session.id, objective: "continue only when idle" })
+      yield* prompt.prompt({
+        sessionID: session.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "unanswered user work" }],
+      })
+
+      yield* prompt.continueGoal(session.id)
+
+      expect(yield* llm.calls).toBe(0)
+      expect(yield* goals.get(session.id)).toMatchObject({ status: "active" })
+    }),
+  { git: true },
+)
+
+it.instance(
+  "goal continuation treats equal-time newer user input as unanswered",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const goals = yield* SessionGoal.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({
+        title: "Goal continuation same-time user",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* goals.create({ sessionID: session.id, objective: "wait for same-time user" })
+      const created = Date.now()
+      const initial = yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "user",
+        sessionID: session.id,
+        agent: "build",
+        model: ref,
+        time: { created: created - 1 },
+      })
+      const assistant = yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "assistant",
+        parentID: initial.id,
+        sessionID: session.id,
+        mode: "build",
+        agent: "build",
+        cost: 0,
+        path: { cwd: "/tmp", root: "/tmp" },
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        modelID: ref.modelID,
+        providerID: ref.providerID,
+        time: { created, completed: created },
+        finish: "stop",
+      })
+      yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "user",
+        sessionID: session.id,
+        agent: "build",
+        model: ref,
+        time: { created },
+      })
+
+      yield* prompt.continueGoal(session.id)
+
+      expect(assistant.time.created).toBe(created)
+      expect(yield* llm.calls).toBe(0)
+      expect(yield* goals.get(session.id)).toMatchObject({ status: "active" })
+    }),
+  { git: true },
+)
+
+it.instance(
+  "goal continuation subscribes to idle when invoked while busy",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const goals = yield* SessionGoal.Service
+      const sessions = yield* Session.Service
+      const sessionStatus = yield* SessionStatus.Service
+      const session = yield* sessions.create({
+        title: "Goal continuation busy",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* goals.create({ sessionID: session.id, objective: "continue after busy", tokenBudget: 2 })
+      yield* seed(session.id, { finish: "stop" })
+      yield* sessionStatus.set(session.id, { type: "busy" })
+
+      yield* prompt.continueGoal(session.id)
+      expect(yield* llm.calls).toBe(0)
+      yield* Effect.yieldNow
+
+      yield* llm.text("continued", { usage: { input: 1, output: 1 } })
+      yield* sessionStatus.set(session.id, { type: "idle" })
+      yield* awaitWithTimeout(llm.wait(1), "timed out waiting for goal continuation")
+      const goal = yield* pollWithTimeout(
+        goals.get(session.id).pipe(Effect.map((next) => (next?.status === "budget_limited" ? next : undefined))),
+        "timed out waiting for goal accounting",
+      )
+
+      expect(yield* llm.calls).toBeGreaterThan(0)
+      expect(goal).toMatchObject({ status: "budget_limited", tokens: { used: 2 } })
+    }),
+  { git: true },
+)
+
+it.instance(
+  "goal continuation enqueues a synthetic turn after completed work",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const goals = yield* SessionGoal.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({
+        title: "Goal continuation runs",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* goals.create({ sessionID: session.id, objective: "continue after idle", tokenBudget: 2 })
+      yield* seed(session.id, { finish: "stop" })
+      yield* llm.text("continued", { usage: { input: 1, output: 1 } })
+
+      yield* prompt.continueGoal(session.id)
+      const result = yield* sessions.messages({ sessionID: session.id })
+      const synthetic = result
+        .flatMap((message) => message.parts)
+        .find((part) => part.type === "text" && part.synthetic && part.text.includes("Continue working toward"))
+
+      expect(yield* llm.calls).toBeGreaterThan(0)
+      expect(synthetic).toBeDefined()
+      expect(yield* goals.get(session.id)).toMatchObject({ status: "budget_limited", tokens: { used: 2 } })
+    }),
+  { git: true },
+)
+
+it.instance(
+  "goal continuation stops after errored assistant work",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const goals = yield* SessionGoal.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({
+        title: "Goal continuation error",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* goals.create({ sessionID: session.id, objective: "do not loop on failure" })
+      const created = Date.now()
+      const user = yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "user",
+        sessionID: session.id,
+        agent: "build",
+        model: ref,
+        time: { created },
+      })
+      yield* sessions.updatePart({
+        id: PartID.ascending(),
+        messageID: user.id,
+        sessionID: session.id,
+        type: "text",
+        text: "start failure-prone work",
+      })
+      yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "assistant",
+        parentID: user.id,
+        sessionID: session.id,
+        mode: "build",
+        agent: "build",
+        cost: 0,
+        path: { cwd: "/tmp", root: "/tmp" },
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        modelID: ref.modelID,
+        providerID: ref.providerID,
+        time: { created: created + 1, completed: created + 2 },
+        error: new NamedError.Unknown({ message: "provider failed" }).toObject(),
+      })
+
+      yield* prompt.continueGoal(session.id)
+      const messages = yield* sessions.messages({ sessionID: session.id })
+      const synthetic = messages.some(
+        (message) =>
+          message.info.role === "user" &&
+          message.parts.some(
+            (part) => part.type === "text" && part.synthetic && part.text.includes("Continue working toward"),
+          ),
+      )
+
+      expect(yield* llm.calls).toBe(0)
+      expect(synthetic).toBe(false)
+      expect(yield* goals.get(session.id)).toMatchObject({ status: "active" })
+    }),
+  { git: true },
+)
+
+it.instance(
+  "goal continuation preserves the last user agent and model",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        agent: {
+          reviewer: {
+            model: "test/test-model",
+          },
+        },
+      }))
+      const prompt = yield* SessionPrompt.Service
+      const goals = yield* SessionGoal.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({
+        title: "Goal continuation agent",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* goals.create({ sessionID: session.id, objective: "continue with reviewer", tokenBudget: 2 })
+      const user = yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "user",
+        sessionID: session.id,
+        agent: "reviewer",
+        model: ref,
+        time: { created: Date.now() },
+      })
+      yield* sessions.updatePart({
+        id: PartID.ascending(),
+        messageID: user.id,
+        sessionID: session.id,
+        type: "text",
+        text: "start reviewer work",
+      })
+      yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "assistant",
+        parentID: user.id,
+        sessionID: session.id,
+        mode: "reviewer",
+        agent: "reviewer",
+        cost: 0,
+        path: { cwd: "/tmp", root: "/tmp" },
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        modelID: ref.modelID,
+        providerID: ref.providerID,
+        time: { created: Date.now() },
+      })
+      yield* llm.text("continued", { usage: { input: 1, output: 1 } })
+
+      yield* prompt.continueGoal(session.id)
+      const result = yield* sessions.messages({ sessionID: session.id })
+      const synthetic = result.find(
+        (message) =>
+          message.info.role === "user" &&
+          message.parts.some(
+            (part) => part.type === "text" && part.synthetic && part.text.includes("Continue working toward"),
+          ),
+      )
+
+      expect(synthetic?.info).toMatchObject({
+        role: "user",
+        agent: "reviewer",
+        model: ref,
+      })
+    }),
+  { git: true },
+)
+
+it.instance(
+  "goal tools return normal persisted tool output",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const goals = yield* SessionGoal.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({
+        title: "Goal tools",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* goals.create({ sessionID: session.id, objective: "verify native goal tools" })
+      yield* goals.update({ sessionID: session.id, status: "paused" })
+      yield* prompt.prompt({
+        sessionID: session.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "what is the current goal?" }],
+      })
+      yield* llm.tool("get_goal", {})
+      yield* llm.text("goal checked")
+
+      const result = yield* prompt.loop({ sessionID: session.id })
+      const messages = yield* sessions.messages({ sessionID: session.id })
+      const tool = messages
+        .flatMap((message) => message.parts)
+        .find((part): part is MessageV2.ToolPart => part.type === "tool" && part.tool === "get_goal")
+
+      expect(yield* llm.calls).toBe(2)
+      expect(result.info.role).toBe("assistant")
+      expect(tool?.state.status).toBe("completed")
+      if (tool?.state.status === "completed") {
+        expect(tool.state.title).toBe("Current goal")
+        expect(tool.state.output).toContain("verify native goal tools")
+        expect(tool.state.metadata.goal?.status).toBe("paused")
+      }
+    }),
+  { git: true },
+)
+
+it.instance(
+  "goal tools hide create_goal unless the latest user explicitly asks",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({
+        title: "Goal create hidden",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* prompt.prompt({
+        sessionID: session.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "what tools are available?" }],
+      })
+      yield* llm.text("checked")
+
+      yield* prompt.loop({ sessionID: session.id })
+      const [body] = yield* llm.inputs
+      expect(requestToolNames(body)).toContain("get_goal")
+      expect(requestToolNames(body)).not.toContain("create_goal")
+    }),
+  { git: true },
+)
+
+it.instance(
+  "goal tools allow create_goal for explicit user request",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const goals = yield* SessionGoal.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({
+        title: "Goal create explicit",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* prompt.prompt({
+        sessionID: session.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "Create a goal to finish the migration" }],
+      })
+      yield* llm.tool("create_goal", { objective: "finish the migration" })
+      yield* llm.text("goal created")
+
+      yield* prompt.loop({ sessionID: session.id })
+      const [body] = yield* llm.inputs
+      const goal = yield* goals.get(session.id)
+      expect(requestToolNames(body)).toContain("create_goal")
+      expect(goal?.objective).toBe("finish the migration")
+      expect(goal?.status).toBe("active")
+    }),
+  { git: true },
+)
+
+it.instance(
+  "goal tools update existing goal for explicit change request",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const goals = yield* SessionGoal.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({
+        title: "Goal change explicit",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* goals.create({ sessionID: session.id, objective: "finish the old migration" })
+      yield* prompt.prompt({
+        sessionID: session.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "Change the goal to finish the new migration" }],
+      })
+      yield* llm.tool("create_goal", { objective: "finish the new migration" })
+      yield* llm.text("goal updated")
+
+      yield* prompt.loop({ sessionID: session.id })
+      const [body] = yield* llm.inputs
+      const goal = yield* goals.get(session.id)
+      expect(requestToolNames(body)).toContain("create_goal")
+      expect(goal?.objective).toBe("finish the new migration")
+      expect(goal?.status).toBe("active")
     }),
   { git: true },
 )
