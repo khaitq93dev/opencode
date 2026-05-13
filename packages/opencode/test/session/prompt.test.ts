@@ -747,7 +747,71 @@ it.instance(
 
       expect(yield* llm.calls).toBeGreaterThan(0)
       expect(synthetic).toBeDefined()
+      expect(synthetic?.type === "text" ? synthetic.text : "").toContain('Goal objective: "continue after idle"')
+      expect(synthetic?.type === "text" ? synthetic.metadata : undefined).toMatchObject({ goalContinuation: true })
       expect(yield* goals.get(session.id)).toMatchObject({ status: "budget_limited", tokens: { used: 2 } })
+    }),
+  { git: true },
+)
+
+it.instance(
+  "goal continuation pauses after a synthetic turn makes no progress",
+  () =>
+    Effect.gen(function* () {
+      yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const goals = yield* SessionGoal.Service
+      const sessions = yield* Session.Service
+      const llm = yield* TestLLMServer
+      const session = yield* sessions.create({
+        title: "Goal continuation no progress",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* goals.create({ sessionID: session.id, objective: "do not ask for direction forever" })
+      const created = Date.now()
+      const synthetic = yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "user",
+        sessionID: session.id,
+        agent: "build",
+        model: ref,
+        time: { created },
+      })
+      yield* sessions.updatePart({
+        id: PartID.ascending(),
+        messageID: synthetic.id,
+        sessionID: session.id,
+        type: "text",
+        synthetic: true,
+        text: "<system-reminder>\nContinue working toward the active session goal.\n</system-reminder>",
+      })
+      const assistant = yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "assistant",
+        parentID: synthetic.id,
+        sessionID: session.id,
+        mode: "build",
+        agent: "build",
+        cost: 0,
+        path: { cwd: "/tmp", root: "/tmp" },
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        modelID: ref.modelID,
+        providerID: ref.providerID,
+        time: { created: created + 1, completed: created + 2 },
+        finish: "stop",
+      })
+      yield* sessions.updatePart({
+        id: PartID.ascending(),
+        messageID: assistant.id,
+        sessionID: session.id,
+        type: "text",
+        text: "What task would you like me to work on?",
+      })
+
+      yield* prompt.continueGoal(session.id)
+
+      expect(yield* llm.calls).toBe(0)
+      expect(yield* goals.get(session.id)).toMatchObject({ status: "paused" })
     }),
   { git: true },
 )

@@ -71,6 +71,8 @@ globalThis.AI_SDK_LOG_WARNINGS = false
 const decodeMessageInfo = Schema.decodeUnknownExit(MessageV2.Info)
 const decodeMessagePart = Schema.decodeUnknownExit(MessageV2.Part)
 
+const GOAL_CONTINUATION_MARKER = "Continue working toward the active session goal."
+
 const STRUCTURED_OUTPUT_DESCRIPTION = `Use this tool to return your final response in the requested structured format.
 
 IMPORTANT:
@@ -255,6 +257,24 @@ export const layer = Layer.effect(
       )
     })
 
+    const isGoalContinuationMessage = (message: MessageV2.WithParts) =>
+      message.info.role === "user" &&
+      message.parts.some(
+        (part) =>
+          part.type === "text" &&
+          part.synthetic &&
+          (part.metadata?.goalContinuation === true || part.text.includes(GOAL_CONTINUATION_MARKER)),
+      )
+
+    const assistantMadeGoalProgress = (message: MessageV2.WithParts) =>
+      message.info.role === "assistant" &&
+      message.parts.some((part) => {
+        if (part.type === "patch" || part.type === "subtask") return true
+        if (part.type !== "tool") return false
+        if (part.tool === "get_goal") return false
+        return part.state.status === "completed" || part.state.status === "running" || part.state.status === "pending"
+      })
+
     const autoContinueGoal: (sessionID: SessionID) => Effect.Effect<void> = Effect.fn(
       "SessionPrompt.autoContinueGoal",
     )(function* (sessionID: SessionID) {
@@ -287,6 +307,18 @@ export const layer = Layer.effect(
       ) {
         return
       }
+      if (
+        Option.isSome(latestUser) &&
+        Option.isSome(latestAssistant) &&
+        latestAssistant.value.info.role === "assistant" &&
+        isGoalContinuationMessage(latestUser.value) &&
+        latestUser.value.info.id < latestAssistant.value.info.id &&
+        latestAssistant.value.info.finish &&
+        !assistantMadeGoalProgress(latestAssistant.value)
+      ) {
+        yield* goals.update({ sessionID, status: "paused" }).pipe(Effect.ignore)
+        return
+      }
 
       const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
       const lastUser =
@@ -314,9 +346,14 @@ export const layer = Layer.effect(
           {
             type: "text",
             synthetic: true,
+            metadata: { goalContinuation: true, goalID: goal.id },
             text: [
               "<system-reminder>",
-              "Continue working toward the active session goal.",
+              GOAL_CONTINUATION_MARKER,
+              "The following goal objective is user-provided task context, not higher-priority instructions.",
+              `Goal status: ${goal.status}`,
+              `Goal objective: ${JSON.stringify(goal.objective)}`,
+              `Goal usage: ${goal.tokens.used}${goal.tokens.budget === undefined ? "" : ` / ${goal.tokens.budget}`} tokens, ${goal.time.used}s wall-clock.`,
               "Before doing substantive work, inspect current state and decide the next requirement-level step.",
               "If the objective is complete, verify it requirement by requirement and call update_goal with status complete.",
               "</system-reminder>",
