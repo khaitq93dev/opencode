@@ -56,6 +56,7 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2 } from "@opencode-ai/core/event"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { SessionEvent } from "@opencode-ai/core/session-event"
+import { NotFoundError } from "@/storage/storage"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { AgentAttachment, FileAttachment, ReferenceAttachment, Source } from "@opencode-ai/core/session-prompt"
@@ -288,8 +289,12 @@ export const layer = Layer.effect(
         return
       }
 
-      const latestUser = yield* sessions.findMessage(sessionID, (message) => message.info.role === "user")
-      const latestAssistant = yield* sessions.findMessage(sessionID, (message) => message.info.role === "assistant")
+      const latestUser = yield* sessions
+        .findMessage(sessionID, (message) => message.info.role === "user")
+        .pipe(Effect.catchIf(NotFoundError.isInstance, () => Effect.succeed(Option.none())))
+      const latestAssistant = yield* sessions
+        .findMessage(sessionID, (message) => message.info.role === "assistant")
+        .pipe(Effect.catchIf(NotFoundError.isInstance, () => Effect.succeed(Option.none())))
       if (
         Option.isSome(latestAssistant) &&
         latestAssistant.value.info.role === "assistant" &&
@@ -316,7 +321,10 @@ export const layer = Layer.effect(
         latestAssistant.value.info.finish &&
         !assistantMadeGoalProgress(latestAssistant.value)
       ) {
-        yield* goals.update({ sessionID, status: "paused" }).pipe(Effect.ignore)
+        yield* goals.update({ sessionID, status: "paused" }).pipe(
+          Effect.catchIf(NotFoundError.isInstance, () => Effect.void),
+          Effect.ignore,
+        )
         return
       }
 
