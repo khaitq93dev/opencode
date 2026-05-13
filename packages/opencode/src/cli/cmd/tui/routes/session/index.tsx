@@ -7,6 +7,7 @@ import {
   For,
   Match,
   on,
+  onCleanup,
   onMount,
   Show,
   Switch,
@@ -88,6 +89,7 @@ import { TuiPluginRuntime } from "@/cli/cmd/tui/plugin/runtime"
 import { DialogRetryAction } from "../../component/dialog-retry-action"
 import { SessionRetry } from "@/session/retry"
 import { getRevertDiffFiles } from "../../util/revert-diff"
+import { ScrollNavigationButtons } from "../../component/scroll-to-bottom"
 import { useCommandPalette } from "../../context/command-palette"
 import { useBindings, useCommandShortcut } from "../../keymap"
 import { PathFormatterProvider, usePathFormatter } from "../../context/path-format"
@@ -192,6 +194,7 @@ export function Session() {
       .toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   })
   const messages = createMemo(() => sync.data.message[route.sessionID] ?? [])
+  const userMessages = createMemo(() => messages().filter((msg) => msg.role === "user"))
   const permissions = createMemo(() => {
     if (session()?.parentID) return []
     return children().flatMap((x) => sync.data.permission[x.id] ?? [])
@@ -223,6 +226,8 @@ export function Session() {
   const [diffWrapMode] = kv.signal<"word" | "none">("diff_wrap_mode", "word")
   const [_animationsEnabled, _setAnimationsEnabled] = kv.signal("animations_enabled", true)
   const [showGenericToolOutput, setShowGenericToolOutput] = kv.signal("generic_tool_output_visibility", false)
+  const [isScrolledToBottom, setIsScrolledToBottom] = createSignal(true)
+  const [userMessageIndex, setUserMessageIndex] = createSignal(-1)
 
   const wide = createMemo(() => dimensions().width > 120)
   const sidebarVisible = createMemo(() => {
@@ -310,6 +315,17 @@ export function Session() {
   const command = useCommandPalette()
   const dialog = useDialog()
   const renderer = useRenderer()
+
+  createEffect(() => {
+    if (!scroll || scroll.isDestroyed) return
+    const interval = setInterval(() => {
+      if (!scroll || scroll.isDestroyed) return
+      setIsScrolledToBottom(scroll.scrollTop >= scroll.scrollHeight - scroll.height - 5)
+    }, 500)
+    onCleanup(() => clearInterval(interval))
+  })
+
+  createEffect(on(() => messages().length, () => setUserMessageIndex(-1)))
 
   event.on("session.status", (evt) => {
     if (evt.properties.sessionID !== route.sessionID) return
@@ -402,7 +418,52 @@ export function Session() {
     setTimeout(() => {
       if (!scroll || scroll.isDestroyed) return
       scroll.scrollTo(scroll.scrollHeight)
+      setUserMessageIndex(-1)
     }, 50)
+  }
+
+  function toPreviousUserMessage() {
+    if (!scroll || scroll.isDestroyed) return
+    const msgs = userMessages()
+    if (msgs.length === 0) return
+
+    const children = scroll.getChildren()
+    const childById = new Map(children.map((c) => [c.id, c]))
+    const currentScrollTop = scroll.scrollTop
+
+    const indicesAbove: number[] = []
+    for (let i = 0; i < msgs.length; i++) {
+      const child = childById.get(msgs[i]!.id)
+      if (child && child.y < currentScrollTop) {
+        indicesAbove.push(i)
+      }
+    }
+
+    if (indicesAbove.length === 0) return
+
+    const currentIndex = userMessageIndex()
+    let targetIndex: number
+
+    if (currentIndex === -1) {
+      targetIndex = Math.max(0, indicesAbove[indicesAbove.length - 1]! - 1)
+    } else {
+      const currentMsg = msgs[currentIndex]
+      const currentChild = currentMsg ? childById.get(currentMsg.id) : undefined
+      // If the tracked message is no longer above the viewport (user scrolled down past it),
+      // recalculate from current scroll position instead of blindly decrementing
+      if (!currentChild || currentChild.y >= currentScrollTop) {
+        targetIndex = Math.max(0, indicesAbove[indicesAbove.length - 1]! - 1)
+      } else {
+        targetIndex = Math.max(0, currentIndex - 1)
+      }
+    }
+
+    setUserMessageIndex(targetIndex)
+
+    const msg = msgs[targetIndex]
+    if (!msg) return
+    const child = childById.get(msg.id)
+    if (child) scroll.scrollBy(child.y - scroll.y - 1)
   }
 
   const local = useLocal()
@@ -1215,6 +1276,11 @@ export function Session() {
                   )}
                 </For>
               </scrollbox>
+              <ScrollNavigationButtons
+                isAtBottom={isScrolledToBottom}
+                onPreviousUserMessage={toPreviousUserMessage}
+                onScrollToBottom={toBottom}
+              />
               <box flexShrink={0}>
                 <Show when={permissions().length > 0}>
                   <PermissionPrompt request={permissions()[0]} />
