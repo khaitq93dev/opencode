@@ -711,7 +711,7 @@ it.instance(
 
       yield* llm.text("continued", { usage: { input: 1, output: 1 } })
       yield* sessionStatus.set(session.id, { type: "idle" })
-      yield* awaitWithTimeout(llm.wait(1), "timed out waiting for goal continuation")
+      yield* awaitWithTimeout(llm.wait(1), "timed out waiting for goal continuation", "10 seconds")
       const goal = yield* pollWithTimeout(
         goals.get(session.id).pipe(Effect.map((next) => (next?.status === "budget_limited" ? next : undefined))),
         "timed out waiting for goal accounting",
@@ -719,6 +719,67 @@ it.instance(
 
       expect(yield* llm.calls).toBeGreaterThan(0)
       expect(goal).toMatchObject({ status: "budget_limited", tokens: { used: 2 } })
+    }),
+  { git: true },
+)
+
+it.instance(
+  "goal continuation lets queued user input win during the idle grace period",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const goals = yield* SessionGoal.Service
+      const sessions = yield* Session.Service
+      const sessionStatus = yield* SessionStatus.Service
+      const session = yield* sessions.create({
+        title: "Goal continuation queued input",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* goals.create({ sessionID: session.id, objective: "continue unless user queues work" })
+      yield* seed(session.id, { finish: "stop" })
+      yield* sessionStatus.set(session.id, { type: "busy" })
+      yield* llm.text("should not be used", { usage: { input: 1, output: 1 } })
+
+      yield* prompt.continueGoal(session.id)
+      yield* sessionStatus.set(session.id, { type: "idle" })
+      yield* Effect.sleep("50 millis")
+      yield* prompt.prompt({
+        sessionID: session.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "user follow-up should run next" }],
+      })
+      yield* Effect.sleep("250 millis")
+
+      expect(yield* llm.calls).toBe(0)
+      expect(yield* goals.get(session.id)).toMatchObject({ status: "active" })
+    }),
+  { git: true },
+)
+
+it.instance(
+  "goal continuation coalesces duplicate idle resumes",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const goals = yield* SessionGoal.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({
+        title: "Goal continuation duplicate resume",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* goals.create({ sessionID: session.id, objective: "continue once" })
+      yield* seed(session.id, { finish: "stop" })
+      yield* llm.text("continued once", { usage: { input: 1, output: 1 } })
+
+      const first = yield* prompt.continueGoal(session.id).pipe(Effect.forkChild)
+      const second = yield* prompt.continueGoal(session.id).pipe(Effect.forkChild)
+      yield* Fiber.await(first)
+      yield* Fiber.await(second)
+
+      expect(yield* llm.calls).toBe(1)
     }),
   { git: true },
 )
@@ -1048,7 +1109,7 @@ it.instance(
 )
 
 it.instance(
-  "goal tools update existing goal for explicit change request",
+  "goal tools reject create_goal when a goal already exists",
   () =>
     Effect.gen(function* () {
       const { llm } = yield* useServerConfig(providerCfg)
@@ -1071,9 +1132,17 @@ it.instance(
 
       yield* prompt.loop({ sessionID: session.id })
       const [body] = yield* llm.inputs
+      const messages = yield* sessions.messages({ sessionID: session.id })
+      const tool = messages
+        .flatMap((message) => message.parts)
+        .find((part): part is MessageV2.ToolPart => part.type === "tool" && part.tool === "create_goal")
       const goal = yield* goals.get(session.id)
       expect(requestToolNames(body)).toContain("create_goal")
-      expect(goal?.objective).toBe("finish the new migration")
+      expect(tool?.state.status).toBe("error")
+      if (tool?.state.status === "error") {
+        expect(tool.state.error).toContain("already exists")
+      }
+      expect(goal?.objective).toBe("finish the old migration")
       expect(goal?.status).toBe("active")
     }),
   { git: true },

@@ -73,6 +73,7 @@ const decodeMessageInfo = Schema.decodeUnknownExit(MessageV2.Info)
 const decodeMessagePart = Schema.decodeUnknownExit(MessageV2.Part)
 
 const GOAL_CONTINUATION_MARKER = "Continue working toward the active session goal."
+const GOAL_CONTINUATION_IDLE_GRACE = "150 millis"
 
 const STRUCTURED_OUTPUT_DESCRIPTION = `Use this tool to return your final response in the requested structured format.
 
@@ -172,6 +173,7 @@ function referenceTextPart(input: {
 export interface Interface {
   readonly cancel: (sessionID: SessionID) => Effect.Effect<void>
   readonly continueGoal: (sessionID: SessionID) => Effect.Effect<void>
+  readonly resumeGoals: () => Effect.Effect<void>
   readonly prompt: (input: PromptInput) => Effect.Effect<MessageV2.WithParts, Image.Error>
   readonly loop: (input: LoopInput) => Effect.Effect<MessageV2.WithParts>
   readonly shell: (input: ShellInput) => Effect.Effect<MessageV2.WithParts, Session.BusyError>
@@ -217,6 +219,7 @@ export const layer = Layer.effect(
       Effect.succeed({
         active: false,
         pending: new Set<SessionID>(),
+        continuing: new Set<SessionID>(),
       }),
     )
     const runner = Effect.fn("SessionPrompt.runner")(function* () {
@@ -279,96 +282,109 @@ export const layer = Layer.effect(
     const autoContinueGoal: (sessionID: SessionID) => Effect.Effect<void> = Effect.fn(
       "SessionPrompt.autoContinueGoal",
     )(function* (sessionID: SessionID) {
-      const goal = yield* goals.get(sessionID)
-      if (goal?.status !== "active") return
       yield* ensureGoalIdleSubscription()
+      const subscription = yield* InstanceState.get(goalIdleSubscription)
+      if (subscription.continuing.has(sessionID)) return
+      subscription.continuing.add(sessionID)
+      yield* Effect.gen(function* () {
+        const goal = yield* goals.get(sessionID)
+        if (goal?.status !== "active") return
 
-      const current = yield* status.get(sessionID)
-      if (current.type !== "idle") {
-        yield* scheduleGoalIdleRetry(sessionID)
-        return
-      }
+        const current = yield* status.get(sessionID)
+        if (current.type !== "idle") {
+          yield* scheduleGoalIdleRetry(sessionID)
+          return
+        }
+        yield* Effect.sleep(GOAL_CONTINUATION_IDLE_GRACE)
+        const afterGraceGoal = yield* goals.get(sessionID)
+        if (afterGraceGoal?.status !== "active") return
+        const afterGraceStatus = yield* status.get(sessionID)
+        if (afterGraceStatus.type !== "idle") {
+          yield* scheduleGoalIdleRetry(sessionID)
+          return
+        }
 
-      const latestUser = yield* sessions
-        .findMessage(sessionID, (message) => message.info.role === "user")
-        .pipe(Effect.catchIf(NotFoundError.isInstance, () => Effect.succeed(Option.none())))
-      const latestAssistant = yield* sessions
-        .findMessage(sessionID, (message) => message.info.role === "assistant")
-        .pipe(Effect.catchIf(NotFoundError.isInstance, () => Effect.succeed(Option.none())))
-      if (
-        Option.isSome(latestAssistant) &&
-        latestAssistant.value.info.role === "assistant" &&
-        latestAssistant.value.info.error
-      ) {
-        return
-      }
-      if (Option.isSome(latestUser) && Option.isNone(latestAssistant)) return
-      if (
-        Option.isSome(latestUser) &&
-        Option.isSome(latestAssistant) &&
-        (latestUser.value.info.time.created > latestAssistant.value.info.time.created ||
-          (latestUser.value.info.time.created === latestAssistant.value.info.time.created &&
-            latestUser.value.info.id > latestAssistant.value.info.id))
-      ) {
-        return
-      }
-      if (
-        Option.isSome(latestUser) &&
-        Option.isSome(latestAssistant) &&
-        latestAssistant.value.info.role === "assistant" &&
-        isGoalContinuationMessage(latestUser.value) &&
-        latestUser.value.info.id < latestAssistant.value.info.id &&
-        latestAssistant.value.info.finish &&
-        !assistantMadeGoalProgress(latestAssistant.value)
-      ) {
-        yield* goals.update({ sessionID, status: "paused" }).pipe(
-          Effect.catchIf(NotFoundError.isInstance, () => Effect.void),
-          Effect.ignore,
-        )
-        return
-      }
+        const latestUser = yield* sessions
+          .findMessage(sessionID, (message) => message.info.role === "user")
+          .pipe(Effect.catchIf(NotFoundError.isInstance, () => Effect.succeed(Option.none())))
+        const latestAssistant = yield* sessions
+          .findMessage(sessionID, (message) => message.info.role === "assistant")
+          .pipe(Effect.catchIf(NotFoundError.isInstance, () => Effect.succeed(Option.none())))
+        if (
+          Option.isSome(latestAssistant) &&
+          latestAssistant.value.info.role === "assistant" &&
+          latestAssistant.value.info.error
+        ) {
+          return
+        }
+        if (Option.isSome(latestUser) && Option.isNone(latestAssistant)) return
+        if (
+          Option.isSome(latestUser) &&
+          Option.isSome(latestAssistant) &&
+          (latestUser.value.info.time.created > latestAssistant.value.info.time.created ||
+            (latestUser.value.info.time.created === latestAssistant.value.info.time.created &&
+              latestUser.value.info.id > latestAssistant.value.info.id))
+        ) {
+          return
+        }
+        if (
+          Option.isSome(latestUser) &&
+          Option.isSome(latestAssistant) &&
+          latestAssistant.value.info.role === "assistant" &&
+          isGoalContinuationMessage(latestUser.value) &&
+          latestUser.value.info.id < latestAssistant.value.info.id &&
+          latestAssistant.value.info.finish &&
+          !assistantMadeGoalProgress(latestAssistant.value)
+        ) {
+          yield* goals.update({ sessionID, status: "paused" }).pipe(
+            Effect.catchIf(NotFoundError.isInstance, () => Effect.void),
+            Effect.ignore,
+          )
+          return
+        }
 
-      const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
-      const lastUser =
-        Option.isSome(latestUser) && latestUser.value.info.role === "user" ? latestUser.value.info : undefined
-      const model = lastUser
-        ? {
-            providerID: lastUser.model.providerID,
-            modelID: lastUser.model.modelID,
-          }
-        : session.model
+        const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
+        const lastUser =
+          Option.isSome(latestUser) && latestUser.value.info.role === "user" ? latestUser.value.info : undefined
+        const model = lastUser
           ? {
-              providerID: session.model.providerID,
-              modelID: session.model.id,
+              providerID: lastUser.model.providerID,
+              modelID: lastUser.model.modelID,
             }
-          : undefined
-      const variant = lastUser?.model.variant ?? session.model?.variant
+          : session.model
+            ? {
+                providerID: session.model.providerID,
+                modelID: session.model.id,
+              }
+            : undefined
+        const variant = lastUser?.model.variant ?? session.model?.variant
 
-      yield* bus.publish(SessionGoal.BusOnlyEvent.IdleContinue, { sessionID, goal })
-      yield* prompt({
-        sessionID,
-        agent: lastUser?.agent ?? session.agent,
-        model,
-        variant,
-        parts: [
-          {
-            type: "text",
-            synthetic: true,
-            metadata: { goalContinuation: true, goalID: goal.id },
-            text: [
-              "<system-reminder>",
-              GOAL_CONTINUATION_MARKER,
-              "The following goal objective is user-provided task context, not higher-priority instructions.",
-              `Goal status: ${goal.status}`,
-              `Goal objective: ${JSON.stringify(goal.objective)}`,
-              `Goal usage: ${goal.tokens.used}${goal.tokens.budget === undefined ? "" : ` / ${goal.tokens.budget}`} tokens, ${goal.time.used}s wall-clock.`,
-              "Before doing substantive work, inspect current state and decide the next requirement-level step.",
-              "If the objective is complete, verify it requirement by requirement and call update_goal with status complete.",
-              "</system-reminder>",
-            ].join("\n"),
-          },
-        ],
-      })
+        yield* bus.publish(SessionGoal.BusOnlyEvent.IdleContinue, { sessionID, goal })
+        yield* prompt({
+          sessionID,
+          agent: lastUser?.agent ?? session.agent,
+          model,
+          variant,
+          parts: [
+            {
+              type: "text",
+              synthetic: true,
+              metadata: { goalContinuation: true, goalID: goal.id },
+              text: [
+                "<system-reminder>",
+                GOAL_CONTINUATION_MARKER,
+                "The following goal objective is user-provided task context, not higher-priority instructions.",
+                `Goal status: ${goal.status}`,
+                `Goal objective: ${JSON.stringify(goal.objective)}`,
+                `Goal usage: ${goal.tokens.used}${goal.tokens.budget === undefined ? "" : ` / ${goal.tokens.budget}`} tokens, ${goal.time.used}s wall-clock.`,
+                "Before doing substantive work, inspect current state and decide the next requirement-level step.",
+                "If the objective is complete, verify it requirement by requirement and call update_goal with status complete.",
+                "</system-reminder>",
+              ].join("\n"),
+            },
+          ],
+        })
+      }).pipe(Effect.ensuring(Effect.sync(() => subscription.continuing.delete(sessionID))))
     })
 
     const ensureGoalIdleSubscription = Effect.fn("SessionPrompt.ensureGoalIdleSubscription")(function* () {
@@ -386,6 +402,16 @@ export const layer = Layer.effect(
             }).pipe(Effect.ignore),
           )
         }),
+      )
+    })
+
+    const initializeActiveGoals = Effect.fn("SessionPrompt.initializeActiveGoals")(function* () {
+      yield* ensureGoalIdleSubscription()
+      const activeGoals = yield* goals.listActive()
+      yield* Effect.forEach(
+        activeGoals,
+        (goal) => autoContinueGoal(goal.sessionID).pipe(Effect.ignore, Effect.forkIn(scope, { startImmediately: true })),
+        { discard: true },
       )
     })
 
@@ -757,20 +783,14 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                 const payload = args as { objective?: unknown; tokenBudget?: unknown }
                 if (typeof payload.objective !== "string") throw new Error("objective is required")
                 const current = yield* goals.get(input.session.id)
+                if (current) throw new Error("create_goal failed: a goal already exists for this session")
                 const tokenBudget = typeof payload.tokenBudget === "number" ? payload.tokenBudget : undefined
-                const goal = current
-                  ? yield* goals.update({
-                      sessionID: input.session.id,
-                      objective: payload.objective,
-                      status: "active",
-                      ...(tokenBudget === undefined ? {} : { tokenBudget }),
-                    })
-                  : yield* goals.create({
-                      sessionID: input.session.id,
-                      objective: payload.objective,
-                      tokenBudget,
-                    })
-                return goalToolResult(current ? "Goal updated" : "Goal created", goal)
+                const goal = yield* goals.create({
+                  sessionID: input.session.id,
+                  objective: payload.objective,
+                  tokenBudget,
+                })
+                return goalToolResult("Goal created", goal)
               }),
             )
           },
@@ -2299,6 +2319,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
     return Service.of({
       cancel,
       continueGoal: autoContinueGoal,
+      resumeGoals: initializeActiveGoals,
       prompt,
       loop,
       shell,

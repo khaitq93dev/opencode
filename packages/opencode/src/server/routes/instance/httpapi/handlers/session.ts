@@ -65,6 +65,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const scope = yield* Scope.Scope
 
     const list = Effect.fn("SessionHttpApi.list")(function* (ctx: { query: typeof ListQuery.Type }) {
+      yield* promptSvc.resumeGoals().pipe(Effect.ignore)
       return yield* session.list({
         directory: ctx.query.scope === "project" ? undefined : ctx.query.directory,
         scope: ctx.query.scope,
@@ -77,6 +78,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     })
 
     const status = Effect.fn("SessionHttpApi.status")(function* () {
+      yield* promptSvc.resumeGoals().pipe(Effect.ignore)
       return Object.fromEntries(yield* statusSvc.list())
     })
 
@@ -85,6 +87,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     })
 
     const get = Effect.fn("SessionHttpApi.get")(function* (ctx: { params: { sessionID: SessionID } }) {
+      yield* promptSvc.resumeGoals().pipe(Effect.ignore)
       return yield* requireSession(ctx.params.sessionID)
     })
 
@@ -99,6 +102,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     })
 
     const goal = Effect.fn("SessionHttpApi.goal")(function* (ctx: { params: { sessionID: SessionID } }) {
+      yield* promptSvc.resumeGoals().pipe(Effect.ignore)
       yield* SessionError.mapStorageNotFound(session.get(ctx.params.sessionID))
       return (yield* goalSvc.get(ctx.params.sessionID)) ?? null
     })
@@ -150,6 +154,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       query: typeof MessagesQuery.Type
     }) {
+      yield* promptSvc.resumeGoals().pipe(Effect.ignore)
       if (ctx.query.before && ctx.query.limit === undefined) return yield* new HttpApiError.BadRequest({})
       if (ctx.query.before) {
         const before = ctx.query.before
