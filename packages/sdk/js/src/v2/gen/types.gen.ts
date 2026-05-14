@@ -21,6 +21,8 @@ export type Event =
   | EventTodoUpdated
   | EventSessionStatus
   | EventSessionIdle
+  | EventLlmFallbackTriggered
+  | EventLlmFallbackUsed
   | EventSessionCompacted
   | EventTuiPromptAppend
   | EventTuiCommandExecute
@@ -805,6 +807,8 @@ export type GlobalEvent = {
     | EventTodoUpdated
     | EventSessionStatus
     | EventSessionIdle
+    | EventLlmFallbackTriggered
+    | EventLlmFallbackUsed
     | EventSessionCompacted
     | EventTuiPromptAppend
     | EventTuiCommandExecute
@@ -986,6 +990,7 @@ export type AgentConfig = {
   steps?: number
   maxSteps?: number
   permission?: PermissionConfig
+  fallbacks?: Array<string>
   [key: string]:
     | unknown
     | string
@@ -1010,6 +1015,7 @@ export type AgentConfig = {
     | "info"
     | number
     | PermissionConfig
+    | Array<string>
     | undefined
 }
 
@@ -1194,6 +1200,11 @@ export type Config = {
   disabled_providers?: Array<string>
   enabled_providers?: Array<string>
   model?: string
+  fallbacks?: Array<string>
+  /**
+   * Duration in seconds to put a provider/model in cooldown after a retryable error (default: 300)
+   */
+  cooldown_seconds?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
   small_model?: string
   default_agent?: string
   username?: string
@@ -1618,6 +1629,10 @@ export type Agent = {
     providerID: string
   }
   variant?: string
+  fallbacks?: Array<{
+    providerID: string
+    modelID: string
+  }>
   prompt?: string
   options: {
     [key: string]: unknown
@@ -2537,6 +2552,27 @@ export type EventSessionIdle = {
   type: "session.idle"
   properties: {
     sessionID: string
+  }
+}
+
+export type EventLlmFallbackTriggered = {
+  id: string
+  type: "llm.fallback.triggered"
+  properties: {
+    sessionID: string
+    modelID: string
+    providerID: string
+    reason: string
+  }
+}
+
+export type EventLlmFallbackUsed = {
+  id: string
+  type: "llm.fallback.used"
+  properties: {
+    sessionID: string
+    modelID: string
+    providerID: string
   }
 }
 
