@@ -1818,7 +1818,8 @@ NOTE: At any point in time through this workflow you should feel free to ask the
             const system = [...env, ...instructions, ...(skills ? [skills] : [])]
             const format = lastUser.format ?? { type: "text" as const }
             if (format.type === "json_schema") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
-            const result = yield* handle.process({
+            const cfg = yield* config.get()
+            const streamInput: LLM.StreamInput = {
               user: lastUser,
               agent,
               permission: session.permission,
@@ -1829,7 +1830,14 @@ NOTE: At any point in time through this workflow you should feel free to ask the
               tools,
               model,
               toolChoice: format.type === "json_schema" ? "required" : undefined,
-            })
+              fallbacks: (agent.fallbacks?.length ? agent.fallbacks : undefined) ?? (cfg.fallbacks ? cfg.fallbacks.map((f: string) => Provider.parseModel(f)) : undefined),
+            }
+            const result = yield* handle.process(streamInput)
+
+            if (streamInput.usedFallback) {
+              handle.message.modelID = ModelID.make(streamInput.usedFallback.modelID)
+              handle.message.providerID = ProviderID.make(streamInput.usedFallback.providerID)
+            }
 
             if (structured !== undefined) {
               handle.message.structured = structured
