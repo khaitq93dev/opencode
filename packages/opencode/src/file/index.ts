@@ -65,6 +65,7 @@ export const Event = {
     "file.edited",
     Schema.Struct({
       file: Schema.String,
+      sessionID: Schema.String,
     }),
   ),
 }
