@@ -273,7 +273,11 @@ export const layer = Layer.effect(
 
           case "tool-input-start":
             if (ctx.assistantMessage.summary) {
-              throw new Error(`Tool call not allowed while generating summary: ${value.toolName}`)
+              // During summary generation tools may be emitted by the provider;
+              // silently skip executing or recording them to avoid breaking
+              // summary-only flows.
+              slog.warn("Skipping tool call during summary generation", { tool: value.toolName })
+              return
             }
             // TODO(v2): Temporary dual-write while migrating session messages to v2 events.
             if (flags.experimentalEventSystem) {
@@ -320,7 +324,10 @@ export const layer = Layer.effect(
 
           case "tool-call": {
             if (ctx.assistantMessage.summary) {
-              throw new Error(`Tool call not allowed while generating summary: ${value.toolName}`)
+              // See note above: don't throw during summary generation — just
+              // log and skip the tool call so the stream can continue.
+              slog.warn("Skipping tool call during summary generation", { tool: value.toolName })
+              return
             }
             const toolCall = yield* readToolCall(value.toolCallId)
             // TODO(v2): Temporary dual-write while migrating session messages to v2 events.
