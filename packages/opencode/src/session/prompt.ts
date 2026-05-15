@@ -407,7 +407,8 @@ export const layer = Layer.effect(
 
     const initializeActiveGoals = Effect.fn("SessionPrompt.initializeActiveGoals")(function* () {
       yield* ensureGoalIdleSubscription()
-      const activeGoals = yield* goals.listActive()
+      const ctx = yield* InstanceState.context
+      const activeGoals = yield* goals.listActive({ projectID: ctx.project.id })
       yield* Effect.forEach(
         activeGoals,
         (goal) => autoContinueGoal(goal.sessionID).pipe(Effect.ignore, Effect.forkIn(scope, { startImmediately: true })),
