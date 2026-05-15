@@ -1517,7 +1517,7 @@ test("managed instructions should replace user instructions, not union", async (
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1545,7 +1545,7 @@ test("managed agents should replace user agents, not additively merge", async ()
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1579,7 +1579,7 @@ test("drop-in fragments union enabled_providers with dedup", async () => {
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1613,7 +1613,7 @@ test("drop-in fragments union disabled_providers with dedup", async () => {
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1641,7 +1641,7 @@ test("managed mcp should replace user mcp, not additively merge", async () => {
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1669,7 +1669,7 @@ test("managed commands should replace user commands, not additively merge", asyn
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1697,7 +1697,7 @@ test("managed providers should replace user providers, not additively merge", as
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1721,7 +1721,7 @@ test("managed formatters should replace user formatters, not additively merge", 
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1746,7 +1746,7 @@ test("managed lsp should replace user lsp, not additively merge", async () => {
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1771,7 +1771,7 @@ test("managed experimental should replace user experimental, not additively merg
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1796,7 +1796,7 @@ test("managed skills should replace user skills, not additively merge", async ()
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1821,7 +1821,7 @@ test("managed allowed_models should replace user allowed_models, not union", asy
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1856,7 +1856,7 @@ test("drop-in fragments union allowed_models with dedup", async () => {
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1880,7 +1880,7 @@ test("managed user_agent_suffixes should replace user suffixes, not concatenate"
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
@@ -1915,7 +1915,7 @@ test("drop-in fragments concatenate user_agent_suffixes", async () => {
     },
   })
 
-  await Instance.provide({
+  await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const config = await load()
