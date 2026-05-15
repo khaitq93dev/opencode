@@ -18,6 +18,8 @@ import { errorMessage } from "@/util/error"
 import { DialogSessionDeleteFailed } from "./dialog-session-delete-failed"
 import { WorkspaceLabel } from "./workspace-label"
 import { useCommandShortcut } from "../keymap"
+import { sessionList } from "../util/session-list"
+import { useTuiConfig } from "../context/tui-config"
 
 export function DialogSessionList() {
   const dialog = useDialog()
@@ -28,6 +30,7 @@ export function DialogSessionList() {
   const sdk = useSDK()
   const local = useLocal()
   const toast = useToast()
+  const tui = useTuiConfig()
   const [toDelete, setToDelete] = createSignal<string>()
   const [search, setSearch] = createDebouncedSignal("", 150)
   const deleteHint = useCommandShortcut("session.delete")
@@ -42,7 +45,8 @@ export function DialogSessionList() {
   )
 
   const currentSessionID = createMemo(() => (route.data.type === "session" ? route.data.sessionID : undefined))
-  const sessions = createMemo(() => searchResults() ?? sync.data.session)
+  const isSearching = createMemo(() => search().length > 0)
+  const sessions = createMemo(() => (isSearching() ? (searchResults() ?? []) : sync.data.session))
 
   function recover(session: NonNullable<ReturnType<typeof sessions>[number]>) {
     const workspace = project.workspace.get(session.workspaceID!)
@@ -135,17 +139,21 @@ export function DialogSessionList() {
   const options = createMemo(() => {
     const enabled = Flag.OPENCODE_EXPERIMENTAL_SESSION_SWITCHING
     const today = new Date().toDateString()
-    const sessionMap = new Map(
-      sessions()
-        .filter((x) => x.parentID === undefined)
-        .map((x) => [x.id, x]),
+    const pinnedIDs = enabled ? local.session.pinned() : []
+    const limitedSessions = sessionList(
+      sessions(),
+      tui.session_list_limit ?? 150,
+      currentSessionID(),
+      isSearching(),
+      pinnedIDs,
     )
+    const sessionMap = new Map(limitedSessions.map((x) => [x.id, x]))
 
     const searchResult = searchResults()
     const displayOrder = searchResult ? orderByRecency(searchResult) : browseOrder()
 
     const dismissed = enabled ? new Set(local.session.dismissedRecent()) : new Set<string>()
-    const pinned = enabled ? local.session.pinned().filter((id) => sessionMap.has(id)) : []
+    const pinned = enabled ? pinnedIDs.filter((id) => sessionMap.has(id)) : []
     const pinnedSet = new Set(pinned)
     const slotByID = enabled
       ? new Map<string, number>(local.session.slots().map((id, i) => [id, i + 1]))
