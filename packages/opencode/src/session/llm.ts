@@ -32,6 +32,23 @@ type Result = Awaited<ReturnType<typeof streamText>>
 const mergeOptions = (target: Record<string, any>, source: Record<string, any> | undefined): Record<string, any> =>
   mergeDeep(target, source ?? {}) as Record<string, any>
 
+function getSystemMessageMode(model: Provider.Model): "single" | "multiple" {
+  if (model.capabilities.systemMessage) {
+    return model.capabilities.systemMessage
+  }
+  const providerDefaults: Record<string, "single" | "multiple"> = {
+    anthropic: "multiple",
+  }
+  const mode = providerDefaults[model.providerID] ?? "single"
+  if (!providerDefaults[model.providerID]) {
+    log.info("Using default 'single' systemMessage mode for provider", {
+      providerID: model.providerID,
+      modelID: model.id,
+    })
+  }
+  return mode
+}
+
 export type StreamInput = {
   user: MessageV2.User
   sessionID: string
@@ -149,12 +166,14 @@ const live: Layer.Layer<
         : isWorkflow
           ? input.messages
           : [
-              ...system.map(
-                (x): ModelMessage => ({
-                  role: "system",
-                  content: x,
-                }),
-              ),
+              ...(getSystemMessageMode(input.model) === "multiple"
+                ? system.map(
+                    (x): ModelMessage => ({
+                      role: "system",
+                      content: x,
+                    }),
+                  )
+                : ([{ role: "system", content: system.join("\n") }] as ModelMessage[])),
               ...input.messages,
             ]
 
