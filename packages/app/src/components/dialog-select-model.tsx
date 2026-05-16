@@ -5,6 +5,7 @@ import { useLocal } from "@/context/local"
 import { useDialog } from "@opencode-ai/ui/context/dialog"
 import { popularProviders } from "@/hooks/use-providers"
 import { Button } from "@opencode-ai/ui/button"
+import { Icon } from "@opencode-ai/ui/icon"
 import { IconButton } from "@opencode-ai/ui/icon-button"
 import { Tag } from "@opencode-ai/ui/tag"
 import { Dialog } from "@opencode-ai/ui/dialog"
@@ -18,6 +19,14 @@ const isFree = (provider: string, cost: { input: number } | undefined) =>
 
 type ModelState = ReturnType<typeof useLocal>["model"]
 
+type ModelCategory = "favorite" | "recent" | "provider"
+type ModelListItem = {
+  model: ReturnType<ModelState["list"]>[number]
+  category: ModelCategory
+  label: string
+  order: number
+}
+
 const ModelList: Component<{
   provider?: string
   class?: string
@@ -28,29 +37,98 @@ const ModelList: Component<{
   const model = props.model ?? useLocal().model
   const language = useLanguage()
 
-  const models = createMemo(() =>
-    model
+  const models = createMemo<ModelListItem[]>(() => {
+    const favoriteLabel = language.t("dialog.model.group.favorites")
+    const recentLabel = language.t("dialog.model.group.recent")
+
+    const visible = model
       .list()
       .filter((m) => model.visible({ modelID: m.id, providerID: m.provider.id }))
-      .filter((m) => (props.provider ? m.provider.id === props.provider : true)),
-  )
+      .filter((m) => (props.provider ? m.provider.id === props.provider : true))
+
+    if (props.provider) {
+      return visible.map((item, order) => ({
+        model: item,
+        category: "provider" as const,
+        label: item.provider.name,
+        order,
+      }))
+    }
+
+    const favorites = model.favorite()
+    const recent = model.recent()
+
+    const key = (item: { provider: { id: string }; id: string }) => {
+      return `${item.provider.id}:${item.id}`
+    }
+
+    const favoriteKeys = new Set(favorites.map(key))
+    const recentKeys = new Set(recent.map(key))
+
+    const rest = visible
+      .filter((item) => !favoriteKeys.has(key(item)))
+      .filter((item) => !recentKeys.has(key(item)))
+      .map((item, order) => ({
+        model: item,
+        category: "provider" as const,
+        label: item.provider.name,
+        order,
+      }))
+
+    return [
+      ...favorites.map((item, order) => ({
+        model: item,
+        category: "favorite" as const,
+        label: favoriteLabel,
+        order,
+      })),
+      ...recent
+        .filter((item) => !favoriteKeys.has(key(item)))
+        .map((item, order) => ({
+          model: item,
+          category: "recent" as const,
+          label: recentLabel,
+          order,
+        })),
+      ...rest,
+    ]
+  })
+
+  const current = createMemo(() => {
+    const item = model.current()
+    if (!item) return undefined
+    return models().find((entry) => entry.model.id === item.id && entry.model.provider.id === item.provider.id)
+  })
 
   return (
     <List
       class={`flex-1 min-h-0 [&_[data-slot=list-scroll]]:flex-1 [&_[data-slot=list-scroll]]:min-h-0 ${props.class ?? ""}`}
       search={{ placeholder: language.t("dialog.model.search.placeholder"), autofocus: true, action: props.action }}
       emptyMessage={language.t("dialog.model.empty")}
-      key={(x) => `${x.provider.id}:${x.id}`}
+      key={(x) => `${x.model.provider.id}:${x.model.id}`}
       items={models}
-      current={model.current()}
-      filterKeys={["provider.name", "name", "id"]}
-      sortBy={(a, b) => a.name.localeCompare(b.name)}
-      groupBy={(x) => x.provider.name}
+      current={current()}
+      filterKeys={["model.provider.name", "model.name", "model.id", "label"]}
+      sortBy={(a, b) => {
+        if (a.category === "favorite" && b.category === "favorite") return a.order - b.order
+        if (a.category === "recent" && b.category === "recent") return a.order - b.order
+        return a.model.name.localeCompare(b.model.name)
+      }}
+      groupBy={(x) => x.label}
       sortGroupsBy={(a, b) => {
-        const aProvider = a.items[0].provider.id
-        const bProvider = b.items[0].provider.id
+        const aCategory = a.items[0].category
+        const bCategory = b.items[0].category
+        if (aCategory === "favorite") return -1
+        if (bCategory === "favorite") return 1
+        if (aCategory === "recent") return -1
+        if (bCategory === "recent") return 1
+
+        const aProvider = a.items[0].model.provider.id
+        const bProvider = b.items[0].model.provider.id
         if (popularProviders.includes(aProvider) && !popularProviders.includes(bProvider)) return -1
         if (!popularProviders.includes(aProvider) && popularProviders.includes(bProvider)) return 1
+        if (!popularProviders.includes(aProvider) && !popularProviders.includes(bProvider))
+          return a.items[0].model.provider.name.localeCompare(b.items[0].model.provider.name)
         return popularProviders.indexOf(aProvider) - popularProviders.indexOf(bProvider)
       }}
       itemWrapper={(item, node) => (
@@ -58,13 +136,19 @@ const ModelList: Component<{
           class="w-full"
           placement="right-start"
           gutter={12}
-          value={<ModelTooltip model={item} latest={item.latest} free={isFree(item.provider.id, item.cost)} />}
+          value={
+            <ModelTooltip
+              model={item.model}
+              latest={item.model.latest}
+              free={isFree(item.model.provider.id, item.model.cost)}
+            />
+          }
         >
           {node}
         </Tooltip>
       )}
       onSelect={(x) => {
-        model.set(x ? { modelID: x.id, providerID: x.provider.id } : undefined, {
+        model.set(x ? { modelID: x.model.id, providerID: x.model.provider.id } : undefined, {
           recent: true,
         })
         props.onSelect()
@@ -72,13 +156,40 @@ const ModelList: Component<{
     >
       {(i) => (
         <div class="w-full flex items-center gap-x-2 text-13-regular">
-          <span class="truncate">{i.name}</span>
-          <Show when={isFree(i.provider.id, i.cost)}>
+          <span class="truncate">{i.model.name}</span>
+          <Show when={isFree(i.model.provider.id, i.model.cost)}>
             <Tag>{language.t("model.tag.free")}</Tag>
           </Show>
-          <Show when={i.latest}>
+          <Show when={i.model.latest}>
             <Tag>{language.t("model.tag.latest")}</Tag>
           </Show>
+          <div
+            role="button"
+            tabIndex={-1}
+            data-component="icon-button"
+            data-size="normal"
+            data-variant="ghost"
+            class="ml-auto"
+            aria-label={
+              model.isFavorite({ modelID: i.model.id, providerID: i.model.provider.id })
+                ? language.t("dialog.model.favorite.remove")
+                : language.t("dialog.model.favorite.add")
+            }
+            onClick={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              model.toggleFavorite({ modelID: i.model.id, providerID: i.model.provider.id })
+            }}
+          >
+            <Icon
+              name="star"
+              class={
+                model.isFavorite({ modelID: i.model.id, providerID: i.model.provider.id })
+                  ? "text-icon-warning-base"
+                  : undefined
+              }
+            />
+          </div>
         </div>
       )}
     </List>
