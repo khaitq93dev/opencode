@@ -14,6 +14,7 @@ import { InstanceStore } from "../../src/project/instance-store"
 import { Project } from "../../src/project/project"
 import { Server } from "../../src/server/server"
 import { SessionPaths } from "../../src/server/routes/instance/httpapi/groups/session"
+import { SessionGoal } from "@/session/goal"
 import { Session } from "@/session/session"
 import { MessageID, PartID, SessionID, type SessionID as SessionIDType } from "../../src/session/schema"
 import { MessageV2 } from "../../src/session/message-v2"
@@ -329,6 +330,98 @@ describe("session HttpApi", () => {
           (yield* requestJson<{ items: SessionMessage.Message[] }>(`/api/session/${parent.id}/message`, { headers }))
             .items,
         ).toMatchObject([{ type: "assistant" }])
+      }),
+    { git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
+    "serves session goal routes",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const headers = { "content-type": "application/json", "x-opencode-directory": test.directory }
+        const session = yield* createSession({ title: "goal routes" })
+        const path = pathFor(SessionPaths.goal, { sessionID: session.id })
+
+        expect(yield* requestJson<SessionGoal.Info | null>(path, { headers })).toBeNull()
+
+        const created = yield* requestJson<SessionGoal.Info>(path, {
+          headers,
+          method: "POST",
+          body: JSON.stringify({ objective: "finish api support", tokenBudget: 25 }),
+        })
+        expect(created).toMatchObject({
+          sessionID: session.id,
+          objective: "finish api support",
+          status: "active",
+          tokens: { used: 0, budget: 25 },
+        })
+
+        const duplicate = yield* request(path, {
+          headers,
+          method: "POST",
+          body: JSON.stringify({ objective: "second" }),
+        })
+        expect(duplicate.status).toBe(400)
+
+        const paused = yield* requestJson<SessionGoal.Info>(path, {
+          headers,
+          method: "PATCH",
+          body: JSON.stringify({ objective: "finish api support cleanly", status: "paused", tokenBudget: null }),
+        })
+        expect(paused.objective).toBe("finish api support cleanly")
+        expect(paused.status).toBe("paused")
+        expect(paused.tokens.budget).toBeUndefined()
+
+        const cleared = yield* requestJson<boolean>(path, { headers, method: "DELETE" })
+        expect(cleared).toBe(true)
+        expect(yield* requestJson<SessionGoal.Info | null>(path, { headers })).toBeNull()
+      }),
+    { git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
+    "titles a default session from native goal commands",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const headers = { "content-type": "application/json", "x-opencode-directory": test.directory }
+        const session = yield* createSession()
+        const path = pathFor(SessionPaths.goal, { sessionID: session.id })
+
+        expect(Session.isDefaultTitle(session.title)).toBe(true)
+
+        yield* requestJson<SessionGoal.Info>(path, {
+          headers,
+          method: "POST",
+          body: JSON.stringify({ objective: "refactor project title handling" }),
+        })
+        expect(
+          yield* requestJson<Session.Info>(pathFor(SessionPaths.get, { sessionID: session.id }), { headers }),
+        ).toMatchObject({ title: "refactor project title handling" })
+
+        yield* requestJson<SessionGoal.Info>(path, {
+          headers,
+          method: "PATCH",
+          body: JSON.stringify({ objective: "verify edited goal titles" }),
+        })
+        expect(
+          yield* requestJson<Session.Info>(pathFor(SessionPaths.get, { sessionID: session.id }), { headers }),
+        ).toMatchObject({ title: "verify edited goal titles" })
+
+        yield* requestJson<Session.Info>(pathFor(SessionPaths.update, { sessionID: session.id }), {
+          headers,
+          method: "PATCH",
+          body: JSON.stringify({ title: "manual title" }),
+        })
+        yield* requestJson<SessionGoal.Info>(path, {
+          headers,
+          method: "PATCH",
+          body: JSON.stringify({ objective: "do not override manual titles" }),
+        })
+        expect(
+          yield* requestJson<Session.Info>(pathFor(SessionPaths.get, { sessionID: session.id }), { headers }),
+        ).toMatchObject({ title: "manual title" })
       }),
     { git: true, config: { formatter: false, lsp: false } },
   )
