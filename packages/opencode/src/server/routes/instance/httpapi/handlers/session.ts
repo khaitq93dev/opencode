@@ -47,6 +47,11 @@ const tryParseJson = (text: string) =>
     catch: () => new HttpApiError.BadRequest({}),
   })
 
+function goalTitle(objective: string) {
+  const title = objective.replace(/\s+/g, " ").trim()
+  return title.length > 100 ? title.slice(0, 97) + "..." : title
+}
+
 export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", (handlers) =>
   Effect.gen(function* () {
     const session = yield* Session.Service
@@ -86,6 +91,20 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return yield* SessionError.mapStorageNotFound(session.get(sessionID))
     })
 
+    const updateGoalTitle = Effect.fn("SessionHttpApi.updateGoalTitle")(function* (input: {
+      sessionID: SessionID
+      objective: string
+      previousObjective?: string
+    }) {
+      const current = yield* requireSession(input.sessionID)
+      const previousTitle = input.previousObjective ? goalTitle(input.previousObjective) : undefined
+      if (!Session.isDefaultTitle(current.title) && current.title !== previousTitle) return
+
+      const title = goalTitle(input.objective)
+      if (!title || current.title === title) return
+      yield* session.setTitle({ sessionID: input.sessionID, title })
+    })
+
     const get = Effect.fn("SessionHttpApi.get")(function* (ctx: { params: { sessionID: SessionID } }) {
       yield* promptSvc.resumeGoals().pipe(Effect.ignore)
       return yield* requireSession(ctx.params.sessionID)
@@ -115,6 +134,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const created = yield* goalSvc
         .create({ ...ctx.payload, sessionID: ctx.params.sessionID })
         .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+      yield* updateGoalTitle({ sessionID: ctx.params.sessionID, objective: created.objective })
       yield* promptSvc.continueGoal(ctx.params.sessionID).pipe(Effect.ignore, Effect.forkIn(scope))
       return created
     })
@@ -124,6 +144,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof GoalUpdatePayload.Type
     }) {
       yield* SessionError.mapStorageNotFound(session.get(ctx.params.sessionID))
+      const before = yield* goalSvc.get(ctx.params.sessionID)
       const updated = yield* goalSvc
         .update({ ...ctx.payload, sessionID: ctx.params.sessionID })
         .pipe(
@@ -131,6 +152,13 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
             NotFoundError.isInstance(error) ? ApiError.notFound(error.message) : new HttpApiError.BadRequest({}),
           ),
         )
+      if (ctx.payload.objective !== undefined) {
+        yield* updateGoalTitle({
+          sessionID: ctx.params.sessionID,
+          objective: updated.objective,
+          previousObjective: before?.objective,
+        })
+      }
       if (updated.status === "active") {
         yield* promptSvc.continueGoal(ctx.params.sessionID).pipe(Effect.ignore, Effect.forkIn(scope))
       }
