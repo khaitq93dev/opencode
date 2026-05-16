@@ -334,6 +334,18 @@ const pollWithTimeout = <A, E, R>(
     }),
   )
 
+// Busy status is the deterministic signal that shell cancellation will hit a registered runner.
+const waitForBusy = (sessionID: SessionID, duration: Duration.Input = "2 seconds") =>
+  pollWithTimeout(
+    Effect.gen(function* () {
+      const status = yield* SessionStatus.Service
+      const s = yield* status.get(sessionID)
+      return s.type === "busy" ? (true as const) : undefined
+    }),
+    `session ${sessionID} never became busy`,
+    duration,
+  )
+
 const hasBash = Effect.sync(() => Bun.which("bash") !== null)
 
 const deferredAsPromise = <A>(deferred: Deferred.Deferred<A>): PromiseLike<A> => ({
@@ -1080,6 +1092,7 @@ it.instance(
         expect(exitA.value.info.id).toBe(exitB.value.info.id)
       }
     }),
+  { git: true },
   3_000,
 )
 
@@ -1446,7 +1459,7 @@ it.instance(
       const sh = yield* prompt
         .shell({ sessionID: chat.id, agent: "build", command: "sleep 0.2" })
         .pipe(Effect.forkChild)
-      yield* Effect.sleep(50)
+      yield* waitForBusy(chat.id)
 
       const loop = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
       yield* Effect.sleep(50)
@@ -1463,6 +1476,7 @@ it.instance(
       }
       expect(yield* llm.calls).toBe(1)
     }),
+  { git: true },
   3_000,
 )
 
@@ -1482,7 +1496,7 @@ it.instance(
       const sh = yield* prompt
         .shell({ sessionID: chat.id, agent: "build", command: "sleep 0.2" })
         .pipe(Effect.forkChild)
-      yield* Effect.sleep(50)
+      yield* waitForBusy(chat.id)
 
       const a = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
       const b = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
@@ -1501,6 +1515,7 @@ it.instance(
       }
       expect(yield* llm.calls).toBe(1)
     }),
+  { git: true },
   3_000,
 )
 
@@ -1547,7 +1562,7 @@ unix(
         const sh = yield* prompt
           .shell({ sessionID: chat.id, agent: "build", command: "sleep 30" })
           .pipe(Effect.forkChild)
-        yield* Effect.sleep(50)
+        yield* waitForBusy(chat.id)
 
         yield* prompt.cancel(chat.id)
 
@@ -1567,7 +1582,7 @@ unix(
         }
       }),
     ),
-  { config: cfg },
+  { git: true, config: cfg },
   30_000,
 )
 
@@ -1611,7 +1626,7 @@ unix(
         }
       }),
     ),
-  { config: cfg },
+  { git: true, config: cfg },
   30_000,
 )
 
@@ -1660,6 +1675,7 @@ unix(
       expect(tool.state.output).toMatch(/Full output saved to:\s+\S+/)
       expect(tool.state.output).not.toContain("Tool execution aborted")
     }),
+  { git: true },
   30_000,
 )
 
@@ -1670,7 +1686,7 @@ unix(
       const { prompt, chat } = yield* boot()
 
       const sh = yield* prompt.shell({ sessionID: chat.id, agent: "build", command: "sleep 30" }).pipe(Effect.forkChild)
-      yield* Effect.sleep(50)
+      yield* waitForBusy(chat.id)
 
       const loop = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
       yield* Effect.sleep(50)
@@ -1686,7 +1702,7 @@ unix(
 
       yield* Fiber.await(sh)
     }),
-  { config: cfg },
+  { git: true, config: cfg },
   30_000,
 )
 
@@ -1700,7 +1716,7 @@ unix(
         const a = yield* prompt
           .shell({ sessionID: chat.id, agent: "build", command: "sleep 30" })
           .pipe(Effect.forkChild)
-        yield* Effect.sleep(50)
+        yield* waitForBusy(chat.id)
 
         const exit = yield* prompt.shell({ sessionID: chat.id, agent: "build", command: "echo hi" }).pipe(Effect.exit)
         expect(Exit.isFailure(exit)).toBe(true)
@@ -1712,7 +1728,7 @@ unix(
         yield* Fiber.await(a)
       }),
     ),
-  { config: cfg },
+  { git: true, config: cfg },
   30_000,
 )
 
