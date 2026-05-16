@@ -625,7 +625,7 @@ describe("Project.addSandbox and Project.removeSandbox", () => {
 })
 
 describe("Project.fromDirectory with bare repos", () => {
-  it.live("worktree from bare repo should cache in bare repo, not parent", () =>
+  it.live("worktree from bare repo should use checked out worktree and cache in bare repo", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped({ git: true })
 
@@ -642,7 +642,8 @@ describe("Project.fromDirectory with bare repos", () => {
       const { project } = yield* run((svc) => svc.fromDirectory(worktreePath))
 
       expect(project.id).not.toBe(ProjectID.global)
-      expect(project.worktree).toBe(barePath)
+      expect(project.worktree).toBe(worktreePath)
+      expect(project.sandboxes).not.toContain(worktreePath)
 
       const correctCache = path.join(barePath, "opencode")
       const wrongCache = path.join(parentDir, ".git", "opencode")
@@ -677,6 +678,8 @@ describe("Project.fromDirectory with bare repos", () => {
       const { project: projB } = yield* run((svc) => svc.fromDirectory(worktreeB))
 
       expect(projA.id).not.toBe(projB.id)
+      expect(projA.worktree).toBe(worktreeA)
+      expect(projB.worktree).toBe(worktreeB)
 
       const cacheA = path.join(bareA, "opencode")
       const cacheB = path.join(bareB, "opencode")
@@ -705,7 +708,7 @@ describe("Project.fromDirectory with bare repos", () => {
       const { project } = yield* run((svc) => svc.fromDirectory(worktreePath))
 
       expect(project.id).not.toBe(ProjectID.global)
-      expect(project.worktree).toBe(barePath)
+      expect(project.worktree).toBe(worktreePath)
 
       const correctCache = path.join(barePath, "opencode")
       expect(yield* Effect.promise(() => Bun.file(correctCache).exists())).toBe(true)
