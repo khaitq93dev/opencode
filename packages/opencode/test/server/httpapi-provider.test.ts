@@ -20,8 +20,10 @@ const testStateLayer = Layer.effectDiscard(
 const it = testEffect(Layer.mergeAll(testStateLayer, AppFileSystem.defaultLayer))
 const projectOptions = { config: { formatter: false, lsp: false } }
 const providerID = "test-oauth-parity"
-const oauthURL = "https://example.com/oauth"
-const oauthInstructions = "Finish OAuth"
+const oauthProviderID = "github-copilot"
+const oauthURL = "https://github.com/login/device"
+const oauthInstructions = "Enter code: MAIN-CODE"
+const followupInstructions = "Enter code: USAGE-CODE"
 
 function app() {
   return Server.Default().app
@@ -115,9 +117,60 @@ function requestCallback(input: {
   })
 }
 
+function requestFollowupAuthorize(input: { app: ReturnType<typeof app>; providerID: string; headers: HeadersInit }) {
+  return Effect.promise(async () => {
+    const response = await input.app.request(`/provider/${input.providerID}/oauth/followup/authorize`, {
+      method: "POST",
+      headers: input.headers,
+    })
+    return {
+      status: response.status,
+      body: await response.text(),
+    }
+  })
+}
+
+function requestFollowupCallback(input: {
+  app: ReturnType<typeof app>
+  providerID: string
+  headers: HeadersInit
+  code?: string
+}) {
+  return Effect.promise(async () => {
+    const response = await input.app.request(`/provider/${input.providerID}/oauth/followup/callback`, {
+      method: "POST",
+      headers: input.headers,
+      body: JSON.stringify({ ...(input.code ? { code: input.code } : {}) }),
+    })
+    return {
+      status: response.status,
+      body: await response.text(),
+    }
+  })
+}
+
+function markPluginDependenciesReady(dir: string) {
+  return Effect.gen(function* () {
+    const fs = yield* AppFileSystem.Service
+    yield* Effect.all(
+      [dir, path.join(dir, ".opencode")].map((target) =>
+        Effect.all([
+          fs.writeWithDirs(path.join(target, "node_modules", ".keep"), ""),
+          fs.writeWithDirs(
+            path.join(target, "package-lock.json"),
+            JSON.stringify({ packages: { "": { dependencies: { "@opencode-ai/plugin": "0.0.0" } } } }),
+          ),
+        ]),
+      ),
+      { concurrency: "unbounded" },
+    )
+  })
+}
+
 function writeProviderAuthPlugin(dir: string) {
   return Effect.gen(function* () {
     const fs = yield* AppFileSystem.Service
+    yield* markPluginDependenciesReady(dir)
 
     yield* fs.writeWithDirs(
       path.join(dir, ".opencode", "plugin", "provider-oauth-parity.ts"),
@@ -152,6 +205,7 @@ function writeProviderAuthPlugin(dir: string) {
 function writeProviderAuthValidationPlugin(dir: string) {
   return Effect.gen(function* () {
     const fs = yield* AppFileSystem.Service
+    yield* markPluginDependenciesReady(dir)
 
     yield* fs.writeWithDirs(
       path.join(dir, ".opencode", "plugin", "provider-oauth-validation.ts"),
@@ -193,6 +247,7 @@ function writeProviderAuthValidationPlugin(dir: string) {
 function writeFunctionOptionsPlugin(dir: string) {
   return Effect.gen(function* () {
     const fs = yield* AppFileSystem.Service
+    yield* markPluginDependenciesReady(dir)
 
     yield* fs.writeWithDirs(
       path.join(dir, ".opencode", "plugin", "provider-function-options.ts"),
@@ -224,6 +279,7 @@ function writeFunctionOptionsPlugin(dir: string) {
 function writeProviderModelsMutationPlugin(dir: string) {
   return Effect.gen(function* () {
     const fs = yield* AppFileSystem.Service
+    yield* markPluginDependenciesReady(dir)
 
     yield* fs.writeWithDirs(
       path.join(dir, ".opencode", "plugin", "provider-models-mutation.ts"),
@@ -268,6 +324,45 @@ function setEnvScoped(key: string, value: string) {
   )
 }
 
+function mockCopilotDeviceFlow() {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input.toString()
+    const body = init?.body ? JSON.parse(init.body.toString()) : {}
+
+    if (url.endsWith("/login/device/code")) {
+      return new Response(
+        JSON.stringify({
+          verification_uri: oauthURL,
+          user_code: body.client_id === "Iv1.b507a08c87ecfe98" ? "USAGE-CODE" : "MAIN-CODE",
+          device_code: body.client_id === "Iv1.b507a08c87ecfe98" ? "usage-device" : "main-device",
+          interval: 0,
+          expires_in: 600,
+        }),
+        { status: 200 },
+      )
+    }
+
+    if (url.endsWith("/login/oauth/access_token")) {
+      return new Response(
+        JSON.stringify({ access_token: body.client_id === "Iv1.b507a08c87ecfe98" ? "usage-token" : "device-token" }),
+        { status: 200 },
+      )
+    }
+
+    if (url.endsWith("/copilot_internal/v2/token")) {
+      return new Response(
+        JSON.stringify({ access_token: "service-token", refresh_token: "service-refresh", expires_at: 1_700_000_000 }),
+        { status: 200 },
+      )
+    }
+
+    return new Response("", { status: 404 })
+  }) as typeof fetch
+
+  return originalFetch
+}
+
 describe("provider HttpApi", () => {
   it.instance(
     "serves OAuth authorize response shapes",
@@ -299,6 +394,86 @@ describe("provider HttpApi", () => {
         url: oauthURL,
         method: "code",
         instructions: oauthInstructions,
+      })
+    }),
+    projectOptions,
+    120000,
+  )
+
+  it.instance(
+    "serves provider auth and usage followup response shapes",
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const headers = { "x-opencode-directory": instance.directory, "content-type": "application/json" }
+      const server = app()
+
+      const missingFollowup = yield* requestFollowupAuthorize({
+        app: server,
+        providerID: oauthProviderID,
+        headers,
+      })
+      expect(missingFollowup.status).toBe(400)
+      expect(JSON.parse(missingFollowup.body)).toEqual({
+        name: "ProviderAuthOauthFollowupMissing",
+        data: { providerID: oauthProviderID },
+      })
+
+      const originalFetch = mockCopilotDeviceFlow()
+      yield* Effect.addFinalizer(() => Effect.sync(() => (globalThis.fetch = originalFetch)))
+
+      const authorize = yield* requestAuthorize({
+        app: server,
+        providerID: oauthProviderID,
+        method: 0,
+        headers,
+        inputs: { deploymentType: "github.com" },
+      })
+      const callback = yield* requestCallback({ app: server, providerID: oauthProviderID, method: 0, headers })
+      const followupAuthorize = yield* requestFollowupAuthorize({
+        app: server,
+        providerID: oauthProviderID,
+        headers,
+      })
+      const followupCallback = yield* requestFollowupCallback({
+        app: server,
+        providerID: oauthProviderID,
+        headers,
+      })
+
+      expect(JSON.parse(authorize.body)).toEqual({
+        url: oauthURL,
+        method: "auto",
+        instructions: oauthInstructions,
+        followup: { message: "Enable Copilot usage tracking? This requires one extra GitHub device login." },
+      })
+      expect(callback).toEqual({ status: 200, body: "true" })
+      expect(JSON.parse(followupAuthorize.body)).toEqual({
+        url: oauthURL,
+        method: "auto",
+        instructions: followupInstructions,
+      })
+      expect(followupCallback).toEqual({ status: 200, body: "true" })
+    }),
+    projectOptions,
+    30000,
+  )
+
+  it.instance(
+    "returns declared provider auth errors for invalid methods",
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      yield* writeProviderAuthPlugin(instance.directory)
+      const response = yield* requestAuthorize({
+        app: app(),
+        providerID,
+        method: 99,
+        headers: { "x-opencode-directory": instance.directory, "content-type": "application/json" },
+      })
+
+      expect(response.status).toBe(400)
+      expect(JSON.parse(response.body)).toEqual({
+        name: "ProviderAuthValidationFailed",
+        data: { field: "method", message: "Invalid auth method" },
       })
     }),
     projectOptions,
